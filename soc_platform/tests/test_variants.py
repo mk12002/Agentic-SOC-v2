@@ -135,8 +135,25 @@ def test_vulnerability_coverage_tracks_the_generated_gaps(loaded):
     cov = vm.coverage()
     assert vm.metrics()["open"] > 0
     if cfg["name"] != "demo":
-        assert len(cov["missing_edr"]) >= cfg["laptops_without_edr"]
+        # every generated laptop without an EDR that a tool still lists (the CMDB) is found; one no tool lists cannot be
+        assert len(cov["missing_edr"]) >= cfg["listed_laptops_without_edr"]
     assert not [a for a in cov["missing_edr"] if a.endswith("backups")]              # cloud storage never an EDR gap
+    # a device any EDR product lists is never "missing EDR" - whichever product it is (the old rule counted only two
+    # products and called the estate's Trend Micro laptops unprotected)
+    from sqlalchemy import select
+
+    from soc_platform.connectors.capabilities import tools_for
+    from soc_platform.core.models import Entity, SourceRecord
+
+    s = loaded["s"]
+    edr_listed = {name for (name,) in s.execute(select(Entity.display_name).join(
+        SourceRecord, SourceRecord.entity_id == Entity.id).where(SourceRecord.tool.in_(tools_for("edr.inventory")),
+                                                                 SourceRecord.kind == "asset"))}
+    # compared by name, so only names one device carries (the handoff estate re-uses a laptop's name on a stale device)
+    names = [n for (n,) in s.execute(select(Entity.display_name).where(Entity.kind == "asset"))]
+    unique = {n for n in names if names.count(n) == 1}
+    wrong = set(cov["missing_edr"]) & edr_listed & unique
+    assert not wrong, sorted(wrong)
 
 
 def test_the_same_seed_always_builds_byte_identical_data(tmp_path):

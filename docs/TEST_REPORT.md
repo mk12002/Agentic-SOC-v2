@@ -1,12 +1,47 @@
 # Test report - CyberDome for NAM
 
-Date: 2026-11-19 · Environment: Windows 11, Python 3.11.9, CPU only · Branch: `main`
+Date: 2026-11-21 · Environment: Windows 11, Python 3.11.9, CPU only · Branch: `main`
 
 What was tested, on what data, what was found, what was fixed, and what can **not** be claimed yet - newest round
 first. Every figure comes from sample data (the generated estates); none is a measurement of NAM's estate. Accuracy
 of the AI on NAM's data is measured in shadow mode against NAM's analysts' rulings from the first pilot week.
 
-## Round 39 (2026-11-19) - latest results: hardening, penetration test of the NAM surface, NAM-specific docs
+## Round 40 (2026-11-21) - latest results: plug-and-play tools, declared connectors, an asset-manager estate
+
+**Scope.** Workflows read capabilities instead of product names (`connectors/capabilities.py`; every connector
+declares what it provides); a plain REST tool can be connected from a definition file (`connectors/declarative.py`);
+module readiness (`capabilities --check`, `GET /api/v1/capabilities`); an Indian asset-manager estate
+(`build_estate_variant.py --amc`) as the fifth test estate, built with real-tenant disorder (`--messy`); a List / Tiles
+view of the connectors on *Integrations*; scrollable tables made keyboard-reachable.
+
+**Results.**
+
+| Run | Result |
+|---|---|
+| Full suite, SQLite, five estates (1,307 collected) | **1,288 passed, 19 skipped, 0 failed** (51 min 37 s) |
+| New test files: `test_capabilities.py`, `test_declarative.py` | 90 passed |
+| Every per-estate test on the asset-manager estate (`-k amc`, messy) | 17 passed, 1 skipped (input fuzzing runs on the built-in estate only) |
+| NAM browser tour (now also the List / Tiles switch at 1440 and 390 px) | 0 problems (24 screenshots; 1440 / 1280 / 1024 / 768 / 390 px, light and dark) |
+| Full-scope browser tour | 0 problems (38 screenshots) |
+| `demo` from an empty database, NAM scope | 14 DLP alerts, 3 DLP + 3 cross-tool cases, 7 approvals, 3 reportability decisions, 6 of 10 devices covered - as documented |
+| `demo` from an empty database, full scope | 7 phishing + 6 incident + 3 DLP cases, 43 approvals, 6 open vulnerabilities, 6 of 10 covered - as documented; the critical cross-tool case now reads "6 tools agree" (two more EDR products' alerts on the same laptop count) |
+| ruff, bandit (medium+), JavaScript syntax, secret scan | clean (the confidential-name pattern is not configured on this machine) |
+| PostgreSQL | not run this round (no new query with DISTINCT, GROUP BY or window functions) |
+
+**Found and fixed.**
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Vulnerability coverage counted only two EDR products: laptops a third EDR (Trend Micro) listed were reported "missing EDR". The variant test passed *because* of it - it counted those laptops towards the generated gaps | coverage reads `edr.inventory` providers; the estate records `listed_laptops_without_edr` (a device no tool lists cannot be found missing anything); a new assertion fails when a device any EDR lists is reported missing |
+| 2 | A definition path starting with `//` passed the path check (the transport still kept the call on the tool's host) | `//` and `..` refused in paths and the token path |
+| 3 | Tables that scroll sideways on a phone could not be reached by keyboard (axe: serious, `scrollable-region-focusable`) - found when the tour first audited a screen at 390 px | every table's wrapper is a focusable, named region with a visible focus ring |
+| 4 | The test session aborted silently (OpenBLAS could not allocate its thread buffers) with little free memory | run with `OPENBLAS_NUM_THREADS=1` on a loaded machine (operational note; no code change) |
+
+**Not claimed yet.** Push intake for every record kind, connector packages with a catalogue page and an onboarding
+screen (plan steps 4, 6, 7) are not built; the readiness matrix is CLI and API only. No declared connector has met a
+real vendor API yet. The asset-manager estate is generated sample data, not NAM's.
+
+## Round 39 (2026-11-19): hardening, penetration test of the NAM surface, NAM-specific docs
 
 **Scope.** Everything the NAM build added was attacked and hardened; the build was run on PostgreSQL for the first
 time; the browser tour got a NAM version; feature verification got the NAM features; DLP rule changes got

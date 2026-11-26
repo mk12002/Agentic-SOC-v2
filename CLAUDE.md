@@ -678,8 +678,8 @@ of comments: short, explaining *why*. Tests read like specifications (`test_<beh
   decays with time, so a slower run otherwise rounds differently.
 - **New behaviour needs a test**; a bug fix needs a regression test that failed before the fix. Don't hard-code
   demo-specific values in new tests - derive from settings/data or run over `ESTATES`.
-- Current counts (keep docs in sync when they change): NAM build round 39: 1,181 passing on SQLite (18 skipped) and 1,178 on PostgreSQL
-  (21 skipped), 1,199 collected; 118 of 122 features verified with `--browser` (the 4 others are opt-in: network / LLM). Inherited figures before it: 945 platform tests passing on SQLite and 942 on PostgreSQL (963 collected; skips: 14 opt-in live tests, 3 per-estate repeats of input fuzzing, and database-specific checks - 1 on SQLite, 4 on PostgreSQL), 205
+- Current counts (keep docs in sync when they change): NAM build round 40: 1,288 passing on SQLite (19 skipped), 1,307
+  collected, five estates (PostgreSQL not re-run; round 39: 1,178 on PostgreSQL, 21 skipped, 1,199 collected); 118 of 122 features verified with `--browser` (the 4 others are opt-in: network / LLM). Inherited figures before it: 945 platform tests passing on SQLite and 942 on PostgreSQL (963 collected; skips: 14 opt-in live tests, 3 per-estate repeats of input fuzzing, and database-specific checks - 1 on SQLite, 4 on PostgreSQL), 205
   engine tests, 108/108 features verified with `--browser --engine --live --llm` (round 25); the go-live round's
   offline run: 104/108 (the 4 opt-in live features need `--live --llm`, which calls the real model).
 
@@ -901,6 +901,9 @@ Not in git: `docs/client_deck_nam/` (NAM's sources), `docs/client_review/word/` 
   `config check` reports it as unknown and a typo in it is never caught.
 - **One malformed item must not fail a batch**: the SIEM push once refused a whole batch for one alert without an id
   (the sender would retry forever). Route pushed records through `SyncRunner.ingest_records`.
+- **Low memory kills the test session silently**: OpenBLAS (numpy) aborts the whole pytest process when it cannot
+  allocate its per-thread buffers - no report, exit 1 (round 40). On a loaded machine run with `OPENBLAS_NUM_THREADS=1`.
+  A `--basetemp` under a short 8.3 path (`C:/Users/NAME~1/...`) also ends a session silently: use a plain path.
 - **Vendor paging caps**: Falcon's query APIs refuse offset + limit past 10,000 (hosts use the scroll query, alerts
   restart from their watermark). Check a new vendor's documented maximum offset before using offset paging.
 - **An outage must degrade, not fail**: a job, screen or report that reads a tool live catches `ConnectorError`

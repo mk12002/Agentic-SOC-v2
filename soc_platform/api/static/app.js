@@ -104,7 +104,8 @@ function card(title, body, o = {}) {
 }
 function table(cols, rows, o = {}) {
   if (!rows.length) return `<div class="empty">${esc(o.empty || 'Nothing to show yet.')}</div>`;
-  return `<div class="table-wrap"><table><thead><tr>${cols.map(c => `<th class="${c.num ? 'num' : ''}">${esc(c.h || c)}</th>`).join('')}</tr></thead>
+  // the wrapper scrolls sideways on narrow screens: focusable and named, so a keyboard user can scroll it (WCAG 2.1.1)
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="${esc(o.label || 'Table')}"><table><thead><tr>${cols.map(c => `<th class="${c.num ? 'num' : ''}">${esc(c.h || c)}</th>`).join('')}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>`;
 }
 const btn = (label, fn, args = [], cls = '', ic = '') =>

@@ -643,7 +643,10 @@ def main(out: str, seed: int = 7, scale: float = 1.0, messy: bool = False, hando
               "suppliers_file": str(dst / "suppliers.yaml"), "focus_upn": focus, "campaign_cve": "CVE-2021-44228",
               "phish_subject_token": "password expires", "uploads": sorted(uploads), "lead": f"soc.lead@{org}",
               "extra_users": len(extra), "extra_laptops": len(laptops), "extra_recipients": len(extra_rcpt),
-              "laptops_without_edr": sum(1 for h in laptops if not h["cs"] and not h["mde"]), "messy": messy_stats, "handoff": handoff_stats,
+              "laptops_without_edr": sum(1 for h in laptops if not h["cs"] and not h["mde"]),
+              # the ones a tool still lists (the CMDB): a device no tool lists cannot be found missing anything
+              "listed_laptops_without_edr": sum(1 for h in laptops if not h["cs"] and not h["mde"] and h["in_cmdb"]),
+              "messy": messy_stats, "handoff": handoff_stats,
               "original_tokens": ["jane", "acme", "krishna", "micros0ft", "web01", "sap-prod", "185.220.101.4"]}
     if handoff:
         estate["lead"] = f"soc.lead@{org}"

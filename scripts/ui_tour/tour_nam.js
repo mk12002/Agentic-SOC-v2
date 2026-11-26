@@ -267,7 +267,9 @@ const same = (where, label, shown, expected) => { if (String(shown) !== String(e
   const conns = await call(lead, 'GET', '/api/v1/dashboard/connectors');
   if (!(await page.$('[data-fn="setConnView"]'))) problems.push('integrations: no List / Tiles switch');
   else {
-    await page.click('[data-fn="setConnView"][data-args*="tiles"]'); await settle(page);
+    // the screen fetches its data again before it redraws: wait for the tiles themselves, not just the network
+    await page.click('[data-fn="setConnView"][data-args*="tiles"]');
+    await page.waitForSelector('.tiles .tile', {timeout: 30000}).catch(() => null); await settle(page);
     const tiles = await page.$$eval('.tiles .tile', t => t.length);
     if (tiles !== conns.length) problems.push(`integrations tiles: ${tiles} tiles for ${conns.length} connectors`);
     await page.reload(); await page.waitForSelector('.sidebar'); await settle(page);
@@ -278,9 +280,11 @@ const same = (where, label, shown, expected) => { if (String(shown) !== String(e
       const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (ov > 2) problems.push(`${w}px integrations tiles: page overflow ${ov}px`);
     }
+    await axe(page, 'integrations tiles 390px');                  // the phone width too: tables scroll sideways there
+    await page.setViewportSize({width: 1440, height: 900}); await settle(page);
     await axe(page, 'integrations tiles');
-    await page.setViewportSize({width: 1440, height: 900});
-    await page.click('[data-fn="setConnView"][data-args*="list"]'); await settle(page);
+    await page.click('[data-fn="setConnView"][data-args*="list"]');
+    await page.waitForSelector('.tiles', {state: 'detached', timeout: 30000}).catch(() => null); await settle(page);
     if (await page.$('.tiles')) problems.push('integrations: switching back to List left the tiles');
   }
 
