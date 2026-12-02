@@ -192,6 +192,41 @@ code is a separate decision (it would mean rewriting much of the inherited suite
 * **Queries stay flat with history:** the DLP summary is database aggregates, the backfill is judged in committed
   batches (`process_committing`), the noisy-rule list and tool rulings look at the 30 days up to the newest alert.
 
+### 0.4c Parity with the original platform (round 41)
+
+Everything the original platform gained after this copy was taken was merged in (three-way, from the fork point),
+adapted to this build's scope and posture model. Read these before changing them:
+
+* **Executive view and the CISO role** (`api/executive.py`, `GET /executive`, `POST /executive/brief`): read-only role
+  `ciso` (Entra `SOC.CISO`, permission `view_executive` - the CISO's alone), CISO-only menu, lands on `#/executive`.
+  Threat cases are `incident` + `dlp` (cross-tool cases included). The vulnerability, phishing and third-party
+  sections and tiles exist only in the `full` scope (`None` in `nam`); the `nam` tiles are devices with every control
+  and open DLP cases. Its daily figures are `executive_snapshots` (job `posture_snapshot`) - **not** the Dome Score's
+  own `posture_snapshots`.
+* **Needs immediate attention** (`api/urgent.py`): incident, phishing and **DLP** cases (`CASE_DOMAINS`); on the
+  Overview, the executive view and the Dome Score screen (this build's home when the Overview is hidden).
+* **Dome Score governance on the posture score** (`intelligence/dome_baseline.py`, `dome_score.py`, `/dome-score/*`,
+  screen `#/dome-score`): the pillars are the five posture domains. One lead fixes the first baseline (manual, or
+  autonomous: the published formula over measured domains, coverage gaps, risky sign-ins, case mix and the setup
+  answers; weights 5-40 adding to 100); then it is locked. A re-baseline **is** `WeightsStore.propose` / `approve`
+  (a reason, a different lead); every approval - through `/dome-score/rebaseline` or `/posture/weights` - appends a
+  `dome_score_baselines` version, and a proposal made against another baseline cannot be approved. The AI drafts the
+  setup answers, reviews the weights and answers questions - cited words only; a statement proposing a value is
+  dropped. The daily posture snapshot keeps domain scores, penalty counts and the baseline (`dome_baseline.slim`),
+  so the trend is restated under the weights in force and the archive stays as reported.
+* **AI integration in the console** (`llm/integration.py`): provider + write-only sealed credentials (the console
+  choice wins over the settings), the client's in-house gateway (`providers/enterprise_gateway.py`, SDK named only by
+  `SOC_LLM_GATEWAY_SDK`), OpenRouter (no data retention), *Test connection*, expiry warnings, `auth_error`. **Model
+  lines** (`llm/model_lines.py`, `llm/catalogue.py`, job `llm_catalogue`): no hard-coded version; same-generation
+  upgrades after `LLMGateway.qualify`, a new generation needs an administrator, roll back blocks. Section 0.4 rule 8
+  (data residency) decides which provider and endpoints are allowed.
+* **Platform capabilities** (`core/capabilities.py`, `GET /admin/capabilities`): a library installed but unable to
+  load is `broken` on `/health`, the top bar, Integrations, `config check`, `soc_capability_ok`, a finding. Not the
+  same thing as the connector capability matrix (`connectors/capabilities.py`, `GET /capabilities`): their tests are
+  `test_platform_capabilities.py` and `test_capabilities.py`.
+* **Windows host package** (`deploy/windows/`, `requirements/windows*.lock`, CI `tests-windows`), the Ask CyberDome
+  dock, the greeting, the restore-safe audit check, `path_part` refusing empty / dot segments.
+
 ### 0.5 Not yet decided (ask, do not assume)
 
 SIEM and SOAR products · tool versions and licensed APIs · which Trend Micro product · where the model runs and which
@@ -238,10 +273,12 @@ Score weights (agreed with the CISO) · NAM's CSCRF control list · the baseline
 
 An **agentic SOC platform**: one investigation and automation layer over an organisation's existing security tools.
 
-- **21 connectors** pull from EDR (CrowdStrike, Defender for Endpoint), e-mail security (Defender for Office 365,
+- **20 inherited connectors** pull from EDR (CrowdStrike, Defender for Endpoint), e-mail security (Defender for Office 365,
   Avanan), identity (Entra ID, Defender for Identity), DNS (Umbrella), deception (Canary), PAM (Delinea Secret Server / Privilege Manager),
-  vulnerability scanners (Rapid7, Wiz, plus Spotlight/TVM via the EDRs), public intel (NVD, EPSS, CISA KEV),
-  threat-intel fusion (8 sources), ITSM/CMDB (ServiceNow, Jira, CSV) and SIEM (Sentinel, generic webhook).
+  vulnerability scanners (Rapid7, Wiz, plus Spotlight/TVM via the EDRs), public vulnerability intel (NVD, EPSS, CISA
+  KEV), ITSM/CMDB (ServiceNow, Jira, CSV) and SIEM (Sentinel, generic webhook). **No outside indicator-reputation
+  service is used** (the threat-intel fusion connector was removed, as in the original platform:
+  `test_no_outside_indicator_reputation_service_is_used`); a domain or file is judged by the organisation's own tools.
 - Records from every tool are **resolved to one host / one person** (entity resolution) in a shared context store.
 - **Three workflow domains** run on that picture:
   - **Phishing** - user-reported e-mail → verdict → campaign scope → who clicked → endpoint/identity impact → remediation.
@@ -301,6 +338,10 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.demo.yml --
 # (the base compose file is PRODUCTION: Entra, TLS-verified PostgreSQL, owner / runtime roles; the demo is the override)
 # minimum env for a local run: SOC_DEV_JWT_SECRET=<32+ random chars>, SOC_ORG_DOMAINS=acme-demo.com
 # Python 3.11-3.13 (both suites pass on 3.11 and 3.13; pgserver has no 3.13 build - dev.txt skips it there)
+# Windows Server hosts (deploy/windows, DEPLOYMENT_GUIDE.md section 2):
+#   .\deploy\windows\install.ps1 -Python <python.exe> [-NoEngine -NoTasks -InstallDir X -DataDir Y]
+#   .\deploy\windows\cyberdome.ps1 start|stop|restart|status|check;  setup_postgres.ps1, setup_iis.ps1, backup.ps1
+#   SOC_WINDOWS_INSTALL_TEST=1 python -m pytest soc_platform/tests/test_windows_deployment.py   # real install (~6 min)
 
 # tests (full suite ~25 min SQLite, ~50 min PostgreSQL when both run at once; run the relevant files first)
 python -m pytest soc_platform/tests -q -p no:cacheprovider
@@ -325,7 +366,8 @@ python scripts/verify_features.py --browser --engine --live --llm # + both brows
 CI (`.github/workflows/ci.yml`) runs all of these on every push, plus both test suites, the SBOM and Trivy scans of
 both images (platform, engine); a `v*` tag also pushes and signs them. Every action is pinned to a commit SHA and every
 image to a digest (`test_deployment_manifests.py` fails otherwise). After adding or upgrading a dependency:
-`python scripts/supply_chain.py lock`, then `python scripts/supply_chain.py image-lock` (Docker: the hashed Linux
+`python scripts/supply_chain.py lock`, then `python scripts/supply_chain.py image-lock`, then on Windows with the 3.13
+environment `python scripts/supply_chain.py windows-lock` (the hashed `requirements/windows*.lock`; Docker: the hashed Linux
 locks `requirements/image.lock` / `image-engine.lock` the Dockerfile installs with `--require-hashes`), and commit all
 three. A new base-image digest goes in the Dockerfile and `supply_chain.BASE_IMAGE` together.
 
@@ -430,13 +472,21 @@ soc_platform/
   domains/vulnerability/ service.py, misconfig.py, models.py
   intelligence/          risk.py, correlation.py, story.py, deep_analysis.py, analyst.py, attack_coverage.py, shadow_it.py, drift.py,
                          control_coverage.py, tool_health.py, posture.py, posture_weights.py, config_snapshots.py,
-                         ciso.py, crosstool.py (NAM build)
+                         ciso.py, crosstool.py (NAM build), dome_score.py (the posture domains as pillars),
+                         dome_baseline.py (fixed-once weights, re-baseline, restated history; §0.4c)
+  api/executive.py       the executive (CISO) view, its agenda and `executive_snapshots` (job posture_snapshot)
+  api/urgent.py          Needs immediate attention: recent serious unowned cases with why each is urgent
+  connectors/health.py   connector_freshness / HEALTHY_STATES (api/dashboards re-exports it)
+  core/capabilities.py   optional libraries: ok / off / not_installed / broken, on /health and as a finding
   llm/gateway.py         LLMGateway, providers, grounding, numeric guardrail, breaker, timeouts, llm_concurrency();
                          enforces the usage policy (refusal -> BudgetExceeded / UserLimitExceeded, gateway.notice)
   llm/usage_policy.py    AI usage policy (budgets, per-person limits, per-feature tier / answer cap / on-off), its
                          store (admin-only, versioned, audited) and usage_report (cost, quality, tier advice)
   llm/redaction.py       pseudonymisation before any prompt leaves; restore after
-  llm/providers/         openai_compatible (also azure_foundry), anthropic_provider
+  llm/integration.py     the provider in force (console > settings), sealed write-only credentials, connection check
+  llm/model_lines.py     a model name -> line + version;  llm/catalogue.py  provider models, adoption, rollback
+  llm/providers/         openai_compatible (also azure_foundry, OpenRouterProvider), anthropic_provider,
+                         enterprise_gateway (the client's in-house SDK, async on one background loop)
   reporting/             builder.py (17 sources, 7 standard reports, planner), reports.py, compliance.py,
                          style.py (the organisation's report style: templates, logo, brand, writing guide; uploads
                          validated; use_style() sets design.STYLE around every render - render inside it),
@@ -448,6 +498,8 @@ soc_platform/
   tests/                 platform tests (conftest.py has PG mode, PG-rules enforcement, estates)
 config/                  connectors.yaml, suppliers.yaml, sanctioned_services.yaml
 artifacts/phishing/      labelled corpus (corpus/*.eml + labels.json), engine models/data
+deploy/windows/          Windows Server host package: install.ps1, run.ps1, cyberdome.ps1, setup_postgres.ps1,
+                         setup_iis.ps1 + iis/web.config, backup.ps1, uninstall.ps1, common.ps1 (PowerShell 5.1, ASCII)
 deploy/                  Dockerfile (digest-pinned, hash-locked, non-root, prod defaults), docker-compose.yml (production:
                          db-certs, postgres with TLS + roles, platform-migrate, api, scheduler; tls / backup / engine
                          profiles), docker-compose.demo.yml (dev override), postgres/init-roles.sh, tls/Caddyfile,
@@ -651,6 +703,12 @@ of comments: short, explaining *why*. Tests read like specifications (`test_<beh
   sign-in code - answered over HTTP from the fixtures: same records as fake mode, credentials on every request; a
   sign-in that cannot complete is a connector error; next links only to the tool's own hosts),
   `test_live_llm.py` / `test_live_public_feeds.py` (opt-in).
+  Parity round 41: `test_executive.py` (the CISO reads and changes nothing, due dates in the viewer's day, the NAM
+  scope's sections), `test_urgent.py` (the strip's rules, DLP cases included), `test_dome_score.py` /
+  `test_dome_baseline.py` (pillars recomputable, the formula, the AI never sets a weight, fix then lock, re-baseline
+  by a second lead, stale proposals refused, archive and restated trend, the API), `test_llm_integration.py`
+  (credentials, gateway SDK through `tests/fake_gateway_sdk.py`, model lines), `test_platform_capabilities.py`,
+  `test_windows_deployment.py`.
   `test_capabilities.py` (every declaration holds on the connector's own data; providers only switched-on tools; the
   EDR control measured from whichever EDR product is connected, and from two at once; field maps; the DLP workflow
   syncs by capability; the product-name constants are gone; the matrix and `capabilities --check`),

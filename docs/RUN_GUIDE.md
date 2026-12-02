@@ -136,7 +136,7 @@ with `SOC_AUTH_MODE=dev`, only from this machine, never in production, never wit
 | Field | What to enter |
 |---|---|
 | Work email | any address at the organisation's domain, e.g. `lena@acme-demo.com` - the name in approvals, notes, the audit log |
-| Role | Lead, Analyst, Auditor, Automation admin or Admin |
+| Role | Lead, Analyst, CISO, Auditor, Automation admin or Admin |
 | Data scope | *All domains*, or *Data protection only* / *Incident only* |
 
 A sign-in lasts 8 hours and includes MFA. **Two people at once** (four-eyes, two-lead approvals): use a private
@@ -151,6 +151,7 @@ window or a second browser profile - tabs of one browser share the sign-in.
 | `ada@acme-demo.com` | Admin | All domains | access management, service-account keys, AI usage limits |
 | `otto@acme-demo.com` | Automation admin | All domains | connectors, jobs (*Run now*), recording a tool change |
 | `audrey@acme-demo.com` | Auditor | All domains | the audit log, verification, the audit pack |
+| `cleo@acme-demo.com` | CISO | All domains | lands on the Executive view; the CISO's short menu (Executive view, Dome Score, its weights, Reports); reads everything, changes nothing |
 
 Tokens for scripts: `python -m soc_platform token lena@acme-demo.com lead`, or
 `/api/v1/dev/token?user=dee@acme-demo.com&roles=analyst&domains=dlp`.
@@ -189,7 +190,11 @@ cases; Approvals shows 7 actions waiting; Dome Comply shows 3 personal-data inci
 | Cross-tool cases | *Cases* → a "tools agree" case; *Approvals* → revoke / require MFA / isolate (isolate needs two leads) | `POST /api/v1/crosstool/run` |
 | Coverage and health | *Dome Graph · coverage* | `GET /api/v1/dashboard/control-coverage`, `/tool-health` |
 | A tool change | *Dome Connect · changes* → *Before change* (reference) → *After change*: the diff and the score before / after | `POST /api/v1/config-snapshots/{tool}/before-change`, `.../after-change` |
-| Dome Score weights | *Dome Score* → *Score formula* → *Change the weights* → *Preview* → *Propose* (lead) → *Approve* (second lead) | `POST /api/v1/posture/weights/preview`, `/posture/weights`, `.../{id}/approve` |
+| Dome Score baseline | *Dome Score weights*: *Manual* (sliders) or *Autonomous* → *Draft answers* / *Confirm answers and suggest weights* → *Ask the AI to review these weights* → *Fix these weights* (one lead); afterwards *Propose a re-baseline* with a reason → a second lead *Approve* | `GET /api/v1/dome-score/baseline`, `POST .../suggest`, `.../review`, `.../baseline`, `.../rebaseline`, `.../rebaseline/{id}/approve` |
+| Dome Score weights (document) | *Dome Score* → *Score formula* → *Change the weights* → *Preview* → *Propose* (lead) → *Approve* (second lead) - the same re-baseline, with the penalties too | `POST /api/v1/posture/weights/preview`, `/posture/weights`, `.../{id}/approve` |
+| Executive view | sign in as the CISO → *Executive view*: period 7 / 30 / 90 days, *What needs a decision*, *Write a brief*, *More detail* | `GET /api/v1/executive?days=30&tz_offset_minutes=330`, `POST /api/v1/executive/brief` |
+| Needs immediate attention | at the top of the Dome Score screen: *Show details*, *Open*, *Take it* | `GET /api/v1/dashboard/urgent` |
+| AI integration | *AI usage* → *AI integration* (admin): provider, credentials, *Test connection*; *Model versions* | `GET/PUT /api/v1/admin/llm/integration`, `POST .../test`, `GET /api/v1/admin/llm/catalogue` |
 | The brief | *Dome Score* → *Explain with AI* (the model, when on) | `POST /api/v1/dashboard/ciso/explain` |
 | Reportability | *Dome Comply* → a personal-data incident → reason → *Reportable* / *Not reportable* (lead) → *Draft report* → *Reported* with the reference | `POST /api/v1/comply/assessments/{id}/decide`, `.../draft`, `.../report` |
 | Audit pack | *Dome Comply* → *Audit pack* (evidence exporter) | `POST /api/v1/comply/pack` |
@@ -288,6 +293,11 @@ certificate, `postgres` requires TLS, `platform-migrate` creates the schema as i
 then the API and the scheduler start as that role over `sslmode=verify-full`; reports are stored in PostgreSQL
 (`SOC_BLOB_STORE=database`). Profiles: `--profile tls` (a TLS proxy), `--profile backup` (nightly dumps).
 
+**On a Windows Server host** (no containers): `.\deploy\windows\install.ps1 -Python <python.exe>` installs from the
+hash-pinned lock and registers the scheduled task; then `.\deploy\windows\cyberdome.ps1 start | status | stop |
+check`. PostgreSQL: `setup_postgres.ps1`; IIS in front: `setup_iis.ps1`; nightly backup: `backup.ps1 -Register`
+([DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) section 2).
+
 ## 12. Proving it works
 
 ```powershell
@@ -332,10 +342,11 @@ The NAM tour alone (a server must run in the NAM scope): `cd scripts\ui_tour; np
 ```text
 START        . .\scripts\load_env.ps1 ; python -m soc_platform init-db ; python -m soc_platform demo ; python -m soc_platform serve
 OPEN         http://127.0.0.1:8080   lena@acme-demo.com, Lead (home: Dome Score)   second lead: lars@acme-demo.com
-USERS        dana Analyst · dee Analyst + "Data protection only" · ada Admin · otto Automation admin · audrey Auditor
+USERS        dana Analyst · dee Analyst + "Data protection only" · ada Admin · otto Automation admin · audrey Auditor · cleo CISO
 HEALTH       http://127.0.0.1:8080/health
 DLP          Data protection > Pull DLP alerts ; open an alert > Close as benign / Escalate (reason)
-WEIGHTS      Dome Score > Score formula > Change the weights > Preview > Propose ; second lead approves
+BASELINE     Dome Score weights > Manual / Autonomous > review > Fix these weights (one lead) ; re-baseline: second lead approves
+EXECUTIVE    cleo (CISO) lands on the Executive view ; Write a brief
 COMPLY       Dome Comply > incident > reason > Reportable > Draft report > Reported (reference) ; Audit pack
 PILOT        Pilot scorecard > Use as baseline ; Set target ; Log outage
 SIEM PUSH    POST /api/v1/ingest/alerts (X-API-Key) then Cases > Run incident pipeline

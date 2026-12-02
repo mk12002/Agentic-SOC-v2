@@ -14,6 +14,11 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from soc_platform.connectors.health import (  # noqa: F401  (re-exported: callers import them from here)
+    DEFAULT_FRESHNESS_HOURS,
+    FRESHNESS_HOURS,
+    connector_freshness,
+)
 from soc_platform.core.context_store import ContextStore
 from soc_platform.core.entity_resolution import EntityResolver
 from soc_platform.core.models import (
@@ -25,12 +30,6 @@ from soc_platform.core.models import (
     UnresolvedItem,
     utcnow,
 )
-
-# expected freshness per stream kind (NFR-13): alert streams must be near-real-time, inventories daily
-FRESHNESS_HOURS = {"alerts": 1, "incidents": 1, "detections": 1, "risk_detections": 1, "email_alerts": 1,
-                   "incidents_canary": 1, "secret_audits": 4, "elevation_events": 4, "vulnerabilities": 26,
-                   "findings": 26, "issues": 26}
-DEFAULT_FRESHNESS_HOURS = 26
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -127,33 +126,6 @@ def performance(s: Session, cases: list[Case]) -> dict[str, Any]:
                                   for t, v in sorted(per_tool.items())}}
 
 
-def connector_freshness(s: Session, registry: Any) -> list[dict[str, Any]]:
-    now = utcnow()
-    cps = defaultdict(list)
-    for c in s.execute(select(ConnectorCheckpoint)).scalars():
-        cps[c.connector].append(c)
-    out = []
-    for row in registry.status():
-        name = row["name"]
-        streams = []
-        for c in cps.get(name, []):
-            limit = FRESHNESS_HOURS.get(c.stream, DEFAULT_FRESHNESS_HOURS)
-            age = (now - _aware(c.last_success_at)).total_seconds() / 3600 if c.last_success_at else None
-            streams.append({"stream": c.stream, "last_success_at": c.last_success_at.isoformat() if c.last_success_at else None,
-                            "age_hours": round(age, 2) if age is not None else None, "expected_within_hours": limit,
-                            "fresh": age is not None and age <= limit, "last_error": c.last_error,
-                            "ingested": c.ingested_count, "failed": c.failed_count})
-        state = ("disabled" if not row["enabled"] else "misconfigured" if row.get("config_problems") else
-                 "on_demand" if not streams else
-                 "error" if any(x["last_error"] for x in streams) else
-                 "stale" if any(not x["fresh"] for x in streams) else "healthy")
-        out.append({"name": name, "tool": row.get("tool"), "category": row.get("category"), "mode": row.get("mode"),
-                    "stage": row.get("stage"), "stage_label": row.get("stage_label"),
-                    "enabled": row["enabled"], "state": state, "config_problems": row.get("config_problems", []),
-                    "streams": streams})
-    return out
-
-
 def entity_360(s: Session, eid: str) -> dict[str, Any] | None:
     """Everything known about one user or host across every tool (U07)."""
     e = s.get(Entity, eid)
@@ -238,8 +210,18 @@ def prometheus(s: Session, registry: Any) -> str:
             fr.append(({"connector": c.connector, "stream": c.stream}, round((now - _aware(c.last_success_at)).total_seconds(), 1)))
     g("soc_connector_last_success_age_seconds", "Seconds since the last successful sync per stream", fr)
     from soc_platform.config import get_settings
+    from soc_platform.core import capabilities
     from soc_platform.core.access import kill_switch_on
 
+    g("soc_capability_ok", "1 when an optional capability works, 0 when it is installed or required but cannot run, "
+      "-1 when switched off or not installed", [({"capability": c["name"]}, {"ok": 1.0, "broken": 0.0}.get(c["state"], -1.0))
+                                                for c in capabilities.report()])
+    from soc_platform.api.urgent import urgent
+
+    u = urgent(s, frozenset({"*"}), limit=0)
+    g("soc_urgent_waiting", "Recent critical / high-with-urgency cases and attack findings nobody has taken", [({}, float(u["total"]))])
+    g("soc_urgent_oldest_wait_minutes", "Minutes the oldest such item has waited (0 when none)",
+      [({}, float(u["oldest_waiting_minutes"]))])
     g("soc_kill_switch", "1 when all automated actions are halted", [({}, 1.0 if kill_switch_on(s, get_settings()) else 0.0)])
     g("soc_connectors_enabled", "Enabled connectors", [({}, len(registry.enabled_names()))])
     # what the alert rules (deploy/kubernetes/monitoring) watch: a stopped scheduler cannot alert on its own

@@ -34,14 +34,20 @@ NAM's estate.
 
 ### 1.1 The console
 
-One web console, light by default with a one-click dark theme (remembered per browser). The menu is grouped by job:
+One web console, light by default with a one-click dark theme (remembered per browser). The menu is grouped by
+CyberDome module:
 
 | Group | Screens |
 |---|---|
-| Operate | Dome Score (the home screen of an all-domain user), Pilot scorecard, Intelligence, Cases, Approvals |
+| Command | Executive view (the CISO's only), Dome Score (the home screen of an all-domain user), Dome Score weights, Pilot scorecard |
+| Dome Agents | Intelligence, Cases, Approvals, Tuning, Automation policy, AI usage |
 | Domains | Data protection (the home screen of a DLP-scoped analyst) |
-| Insight | Dome Graph · coverage, Dome Connect · changes |
-| Govern | Dome Comply, Watch lists, Tuning, Integrations, Automation policy, AI usage, Reports, Access, Audit log |
+| Dome Graph | Coverage and tool health, Watch lists |
+| Dome Connect | Integrations, Configuration changes |
+| Dome Comply | Dome Comply, Reports, Audit log, Access |
+
+A **CISO** (read-only role) starts on the Executive view and sees only the Executive view, the Dome Score, its weights
+and Reports in the menu; every figure still opens the screen behind it.
 
 * **Only what NAM asked for.** With `SOC_PRODUCT_SCOPE=nam` (the build's default) the inherited screens - overview,
   phishing, vulnerabilities, cloud posture, ATT&CK coverage, shadow IT, supplier risk - are not shown, their routes
@@ -50,6 +56,17 @@ One web console, light by default with a one-click dark theme (remembered per br
   the choice is remembered; it works from the keyboard and tells screen readers its state. On a phone it starts folded.
 * **The top bar** shows the kill switch state, the signed-in person, role and MFA, and a search box over cases,
   people, devices, indicators and findings - only what the person's role and data scope allow.
+* **The greeting and what needs immediate attention.** The Dome Score home screen (and the Executive view) opens with
+  a greeting by the time of day on the person's own device and, above everything, **Needs immediate attention**: the
+  recent critical cases - and high ones with an urgency signal on the person or device (a risky sign-in, a privileged
+  account at risk, no EDR...) - that nobody has taken yet, incident, cross-tool and DLP cases alike, and correlated
+  attack findings. Fixed rules decide, never the model; cases about the same person are one item with the reasons
+  and who each was seen on. Analysts have *Open* and *Take it*; the strip opens collapsed. It also measures pickup:
+  the median minutes from detection to the first owner over 30 days.
+* **Ask CyberDome**: a chat panel on every page (button at the bottom right; Esc closes it) for people who read every
+  domain. It is the analyst assistant: read-only look-ups over the records, an answer that cites them, the
+  conversation kept while moving between pages. Without a model the look-ups are chosen by rules.
+* **A broken platform capability** (a library installed but unable to load) shows as a red pill in the top bar.
 * **Every page has a stable URL** (`#/cases/<id>`, `#/entity/<id>`), so links can be shared and back works.
 * **Design:** strict Content-Security-Policy (no inline script, no third-party resources), every value escaped,
   buttons a person cannot use hidden (the server enforces the same rules), a slow page never paints over the next
@@ -116,7 +133,8 @@ changes a decision.
 * **Authentication:** Entra ID (RS256 via tenant JWKS; an application's own token is a service account); dev tokens
   only in dev and never with a live tool; service-account API keys (hashed, ≤ 365 days, never approve); sealed
   break-glass (15-minute session, audited and alerted).
-* **Authorisation:** roles (analyst, lead, admin, automation admin, auditor) + **data scope** (`dlp`, `incident`, or
+* **Authorisation:** roles (analyst, lead, admin, automation admin, auditor, **CISO** - reads everything, changes
+  nothing; Entra app role `SOC.CISO`; the only role with the Executive view) + **data scope** (`dlp`, `incident`, or
   all domains; the Dome Score, Comply and Pilot screens need all domains) + **step-up MFA** for every decision +
   separation of duties (no self-approval anywhere). Each role acts only inside its own scope.
 * **Audit:** append-only, hash-chained, refused by the database as well as the application, verified hourly and
@@ -126,6 +144,18 @@ changes a decision.
 * **AI usage & limits** (*Govern -> AI usage*): monthly and daily budgets, per-person limits, per-feature model by
   name, longest answer and on / off - versioned and audited. Use and cost per feature and person. Over a limit the
   platform answers without the model and says why.
+* **AI integration** (same screen, administrators): the model provider and its credentials chosen in the console -
+  NAM's in-house LLM gateway through its SDK with a **service account** (auth and session token), or an API key for
+  OpenRouter (no data retention), an OpenAI-compatible endpoint, Anthropic or Azure AI Foundry. Credentials are
+  encrypted, write-only and audited by name only; endpoints must be on the deployment's approved list. *Test
+  connection* checks every step and names the fix; a refused credential raises a high finding; an expiry date gives a
+  warning three days before.
+* **Model versions**: no version is hard-coded. A chosen model follows its line: newer versions in the same
+  generation are checked (grounded answer, valid citations, no invented figure) and then used; a new generation waits
+  for an administrator; *Roll back* returns a line and blocks the bad version; a feature can be pinned.
+* **Platform capabilities** (Integrations): each optional library - QR decoding, fuzzy hashing, the phishing ML engine
+  and its models, YARA - is `ok`, `off`, `not installed` or `broken`, with what is lost and the fix; a broken one is
+  on `/health`, in `config check`, a Prometheus gauge and alert, and a high finding.
 
 | Access | Audit log | AI usage |
 |---|---|---|
@@ -303,7 +333,11 @@ computed disposition never reads them.
 | One score, published formula | five domains (identity, privileged access, endpoint, data protection, web) scored from coverage, tool health, risky sign-ins and open cases; a weighted mean less penalties for open critical cases and critical health findings |
 | Not measured is not zero | a domain no connected tool measures (privileged access and web until Arcon and Cloudflare) is "not measured" and left out |
 | Recomputable | every response carries the factors and their effect in points |
-| Adjustable weights | a lead sets each domain's weight (0 leaves it out) and the penalties, previews the score, proposes with a reason; a **second lead** approves; until then the draft applies and every surface says so |
+| Weights fixed once, as a baseline | *Dome Score weights*: one lead fixes the first baseline - **manual** (sliders) or **autonomous** (a published formula over which domains are measured, the coverage gaps, risky sign-ins, the case mix and setup answers the lead confirms; the AI may draft the answers) - each weight 5-40, together 100; the weights are then **locked** |
+| The AI analyses, people decide | the AI reviews the weights against the evidence and answers the lead's questions - cited words only; a statement proposing a value, or a figure the evidence lacks, is dropped; the code flags its own tensions; without a model the platform writes the analysis |
+| Re-baseline by a second lead | changing the weights or penalties afterwards needs a reason, an impact analysis on the recalculated history and a **different lead**; every approval is a new baseline version (also when proposed from the Dome Score screen's *Weights* card) |
+| History never rewritten | the trend is recalculated under the weights in force from each day's stored domain scores and penalty counts; the archive keeps every day as reported |
+| Preview | anyone with all-domain access tries other weights and sees the server's score; nothing is saved |
 | What would raise it most | every reduction with the points the score would regain and the screen where it is fixed |
 | Why it moved | today against the oldest stored day of 30, per domain, naming a change of weights when there was one |
 | The CISO view | gauge, band and 30-day trend; domain tiles; levers; movement; the DLP week and people to look at first; the AI ladder per decision type; cross-tool cases; governance (audit chain, approvals, kill switch, policy, the model's use); changes to the tools; tool health; devices to fix first - each figure the same as on its own screen |
@@ -312,6 +346,18 @@ computed disposition never reads them.
 | Dome Score | Weights agreed |
 |---|---|
 | ![](screenshots/n01-dome-score.png) | ![](screenshots/n20-dome-score-agreed-weights.png) |
+
+### 6.1 The Executive view (CISO)
+
+The CISO's own screen (`view_executive` belongs to the CISO role alone; leads, analysts, auditors and administrators
+are refused). For the last 7, 30 or 90 days, each figure against the period before (better / worse): the Dome Score,
+open critical / high cases, the median time to resolve a case, devices with every control in place, open DLP cases,
+machines with EDR and actions run under policy. **What needs a decision** sorts by real due dates in the viewer's own
+day - *Overdue, Today, Tomorrow, This week, Later*: open incident and DLP cases against response targets (critical
+4 h, high 1 day, medium 3 days), waiting approvals per case, tuning rules ending, tools not delivering data, AI
+credentials expiring, the highest open findings. *More detail* holds threats and incidents, data protection,
+coverage, operations, governance and AI use. *Write a brief* narrates only these figures, each cited; without a model
+the platform writes it. In the `full` scope the vulnerability, phishing and third-party sections and tiles return.
 
 ---
 
@@ -395,6 +441,12 @@ disorder (`--amc --messy`).
 * `test_pentest_nam.py` attacks the NAM surface ([SECURITY.md](SECURITY.md) section 4).
 
 ## 12. Not built yet
+
+(Since round 41 the platform also has everything the original CyberDome platform gained after this build was taken -
+the Executive view and CISO role, Needs immediate attention, the Dome Score baseline, AI integration and model
+versions in the console, platform capabilities, the Windows host package, the Ask CyberDome panel; the outside
+threat-intelligence connector was removed.)
+
 
 Connectors for Arcon (privileged access), Cloudflare (WAF), NAM's SIEM and SOAR products · live, tenant-verified
 versions of the five connectors and their action calls · privileged-access check-outs in the cross-tool rules ·

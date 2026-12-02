@@ -77,6 +77,20 @@ they differ.
 | A plain REST tool connected by a definition file, read-only, own host only, no code or secrets in the file | Built | `test_declarative.py` (same records as a code connector, refusals, next-link host, paging cap, scope, end to end) |
 | Push intake for every record kind; packaged connectors with a catalogue page; an onboarding screen | Not built | - |
 
+## 5B. Parity with the original platform (round 41)
+
+| Requirement | Status | Tests |
+|---|---|---|
+| A CISO role that sees everything and changes nothing; the executive view is the CISO's alone | Built | `test_executive.py::test_the_ciso_sees_everything_and_changes_nothing`, `::test_only_the_ciso_opens_the_executive_view` |
+| Executive view: figures against the period before, the agenda by due date in the viewer's day, a cited brief; only this build's modules in the NAM scope | Built | `test_executive.py::test_due_dates_fall_in_the_viewers_own_day`, `::test_in_the_nam_scope_the_view_shows_this_builds_modules_only`, `::test_the_brief_only_narrates_the_computed_figures` |
+| Needs immediate attention: recent serious unowned cases (DLP included) by fixed rules, one item per attack story, pickup measured | Built | `test_urgent.py::test_a_data_protection_case_is_urgent_by_the_same_rules`, `::test_one_attack_story_is_one_item`, `::test_the_model_takes_no_part` |
+| Dome Score weights fixed once as a baseline (manual or a published formula), locked, re-baselined only by a second lead; the AI never sets a weight; history restated, archive as reported | Built | `test_dome_baseline.py` (formula, AI, people, history, API), `test_dome_score.py` |
+| AI provider chosen in the console; credentials sealed and write-only; the in-house gateway through its SDK; OpenRouter without retention | Built | `test_llm_integration.py::test_credentials_are_write_only_encrypted_and_audited_by_name_only`, `::test_the_console_choice_wins_over_the_settings_and_off_means_off`, `::test_the_gateway_answers_through_the_service_account_with_the_platforms_grounding` |
+| No hard-coded model version: checked upgrades, a new generation approved, roll back | Built | `test_llm_integration.py::test_a_newer_version_in_the_same_generation_is_checked_then_used_without_anyone_changing_settings` |
+| A library installed but unable to load is reported everywhere with its fix | Built | `test_platform_capabilities.py` |
+| Windows Server host package | Built (tested on Windows 11 and CI's Windows Server) | `test_windows_deployment.py` |
+| No outside indicator-reputation service | Built (connector removed) | `test_connectors.py::test_no_outside_indicator_reputation_service_is_used` |
+
 ## 6. Security requirements of the NAM surface (round 39)
 
 | Requirement | Tests |

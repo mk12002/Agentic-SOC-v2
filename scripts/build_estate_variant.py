@@ -457,12 +457,6 @@ def main(out: str, seed: int = 7, scale: float = 1.0, messy: bool = False, hando
     (dst / "corpus").mkdir(parents=True)
     fx = {f.stem: ren._walk(json.loads(f.read_text(encoding="utf-8")), rx, table) for f in tmp.glob("*.json")}
 
-    # threat-intel URL lookups are keyed by the URL's base64url id: re-key the phishing URL route for the new URL
-    new_url = "https://login." + next(v for k, v in mapping if k == "micros0ft-helpdesk.com")
-    for r in fx["threat_intel"]["routes"]:
-        if r["path"].startswith(r"^/vt/api/v3/urls/") and r["path"] != r"^/vt/":
-            r["path"] = r"^/vt/api/v3/urls/" + base64.urlsafe_b64encode(new_url[:24].encode()).decode()
-
     # ---------------- volumes: extra staff and laptops
     n_users = max(3, int(rng.randint(6, 14) * scale))
     pool_first = [f for f in (AMC_FIRST if amc else FIRST)

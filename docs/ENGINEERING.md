@@ -487,7 +487,7 @@ unresolved, by design.
 
 ## 8. Data model and persistence
 
-### 8.1 Tables (40)
+### 8.1 Tables (64)
 
 | Area | Tables |
 |---|---|
@@ -500,7 +500,10 @@ unresolved, by design.
 | Phishing | `ph_submissions` |
 | Vulnerability | `vm_findings`, `vm_vuln_intel`, `vm_campaigns`, `vm_action_plans`, `vm_exceptions`, `vm_risk_register`, `vm_validations`, `vm_misconfigurations` |
 | Intelligence | `insights` |
-| Reporting | `report_runs`, `report_templates` |
+| Reporting | `report_runs`, `report_templates`, `report_styles`, `value_inputs` |
+| Lists | `watchlist_entries`, `ownership_mappings`, `tuning_rules`, `blobs` |
+| NAM build | `dlp_alerts`, `ai_decisions`, `decision_stages`, `dlp_rule_proposals`, `config_snapshots`, `posture_snapshots`, `posture_weights`, `crosstool_cases`, `compliance_catalogues`, `compliance_assessments`, `pilot_outages` |
+| Parity (round 41) | `dome_score_baselines`, `dome_score_analyses`, `executive_snapshots`, `llm_integrations`, `llm_secrets`, `llm_catalogue_models`, `llm_line_adoptions` |
 
 `system_flags` is a small key/value table for durable cross-replica state:
 - the kill switch
@@ -855,6 +858,33 @@ measurement; targets set by a lead (stored as `ValueInput` with the `pilot.` pre
   approving at once both succeed (round 39).
 * `jobs.held(name)`: a manual run (`POST /dlp/run`, `/crosstool/run`) holds the job's renewed lease, so the click
   and the scheduled job never run at once; 409 while busy.
+
+### 9A.15 Parity with the original platform (round 41)
+
+The original platform kept growing after this build was taken from it. Everything it gained was merged in three-way
+from the fork point (the merge base is the commit both trees share), then adapted:
+
+* **Dome Score governance over the posture score** (`intelligence/dome_score.py`, `dome_baseline.py`). The original's
+  eight-pillar score was *not* brought in: this build's score is `posture.py`'s five domains plus penalties, and the
+  CISO view reads it. What came is the governance: `dome_score.py` presents the domains as pillars (weight, counted,
+  share, points - recomputable), and `dome_baseline.py` adds the fixed-once baseline (one lead, manual or the
+  published formula `suggest()` over the measured domains, coverage gaps, risky sign-ins, case mix and confirmed setup
+  answers; weights 5-40 adding to 100), the AI's review / answers / drafted answers (cited words; `_PROPOSES_VALUE`
+  drops a statement choosing a figure), and the history: `slim()` stores each day's domain scores and penalty counts in
+  `posture_snapshots.document`, `restate()` recalculates a day under any weights document, the archive keeps the score
+  as reported. A re-baseline is `WeightsStore.propose` / `approve` itself: `propose` records the baseline it was made
+  against, `approve` refuses it when the baseline moved (`check_still_current`) and appends the next
+  `dome_score_baselines` version (`on_weights_approved`) - so the two routes into the document cannot disagree.
+* **Executive view** (`api/executive.py`): its daily figures are `executive_snapshots` (the Dome Score's own table name
+  was taken). Threat cases are `incident` + `dlp`; the vulnerability, phishing and supplier parts run only when
+  `scope.is_full()` and are `None` otherwise; EDR coverage comes from `control_coverage` in the NAM scope.
+* **Needs immediate attention** (`api/urgent.py`): `CASE_DOMAINS` includes `dlp`.
+* **AI integration and model lines** (`llm/integration.py`, `model_lines.py`, `catalogue.py`,
+  `providers/enterprise_gateway.py`), **platform capabilities** (`core/capabilities.py`; not the connector capability
+  matrix), the **Windows host package** and its locks, the Ask CyberDome panel, the restore-safe audit check and
+  `path_part`'s refusal of empty and dot segments came as they were.
+* **Threat intelligence removed**: the fusion connector, its fixture and the `intel.indicators` capability; the ML
+  engine's data files are the original's cleaned ones.
 
 ## 10. Intelligence layer
 
@@ -1573,6 +1603,13 @@ Operations detail: [OPERATIONS.md](OPERATIONS.md).
 | N8 | Configuration export outside the sync runner and the context store | sync it as a stream | it is a document to diff, not events about entities |
 | N9 | Compliance mapping as versioned data, never 'compliant' | controls in code | NAM's compliance team validates it; regulatory facts only from the source text |
 | N10 | Placeholder connectors in fake mode until vendor docs exist | build from memory of the APIs | a fixture happily answers calls a tenant would refuse (an inherited lesson) |
+
+| N11 | Merge the original platform's later work three-way from the fork point | re-implement each feature by hand; copy files over | the fork point is a commit both trees share, so git merges only what changed on each side: 11 files conflicted out of 120, each resolved by hand; a hand port would miss the small things (labels, accessibility, hardening) |
+| N12 | Keep the five-domain posture score; bring the original's baseline governance onto it | the original's eight pillars; both side by side | the CISO view, reports and tests are built on the five domains; two "Dome Scores" on screen would contradict each other (decided by the product owner) |
+| N13 | A re-baseline is the weights document's own proposal | a second proposal table | one document, two routes (`/dome-score/rebaseline`, `/posture/weights`): a separate table could have let them disagree |
+| N14 | The baseline's weights are 5-40 adding to 100; the document's own check stays 0-100 | one rule for both | the baseline must keep every domain ready for when its tool arrives; documents agreed before the baseline existed keep working |
+| N15 | No outside indicator-reputation service (connector removed) | keep it, switched off | the product owner chose the original's stance: indicators are judged by the organisation's own tools; nothing about NAM's estate leaves for an outside service |
+| N16 | The executive view's own daily table (`executive_snapshots`) | share `posture_snapshots` | that table is the Dome Score's, keyed by day with another shape; sharing it would have broken the CISO view's trend |
 
 ### 25.2 Platform core decisions (inherited)
 

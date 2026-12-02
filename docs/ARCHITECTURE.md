@@ -15,7 +15,7 @@ reasoning behind each design choice see [ENGINEERING.md](ENGINEERING.md); for wh
    |                                                                                                  |
    |   Console (static SPA, strict CSP)   <-->   API (FastAPI)  ---  Scheduler (jobs, leases)          |
    |                                                 |                    |                            |
-   |   Dome Score / CISO view   Dome Comply   Pilot scorecard   Cases & approvals   Audit & access      |
+   |   Executive view  Dome Score / CISO view  Dome Comply  Pilot scorecard  Cases & approvals  Audit   |
    |        |                       |              |                 |                                 |
    |   intelligence: posture, ciso, crosstool, control_coverage, tool_health, config_snapshots, risk   |
    |   domains:      dlp (triage, investigator, rule changes), incident (SIEM alerts, cross-tool cases) |
@@ -38,10 +38,13 @@ leaf any layer may call, and everything works without it.
 
 | Layer | Component | What it does | Code |
 |---|---|---|---|
-| Presentation | Console | Single-page app: screens per module, click handling through an allow-list (`data-fn` + `ALLOWED`), every value escaped; menu built from the product scope and the person's data scope; collapsible side menu | `api/static/` (`app.js`, `views.js`, `nam.js`, `styles.css`) |
+| Presentation | Console | Single-page app: screens per module, click handling through an allow-list (`data-fn` + `ALLOWED`, live inputs through `data-input`), every value escaped; menu built from the product scope, the person's data scope and role (a CISO gets the executive view, the Dome Score and Reports); collapsible side menu; greeting, *Needs immediate attention* strip and the *Ask CyberDome* chat panel on every page; a red pill in the top bar when a platform capability is broken | `api/static/` (`app.js`, `views.js`, `nam.js`, `styles.css`) |
 | API | FastAPI app | Middleware (body cap, NUL / rate limit, security headers, access log, scope 404), authentication, permission per route, one DB session per request committed before the reply | `api/app.py` |
 | Scheduling | Scheduler + jobs | Database-decided due-ness, leases renewed while a job runs, retries and dead letters, recorded runs | `scheduler.py`, `jobs.py` |
-| Intelligence | Dome Score | Posture from computed factors and the approved weights; levers; movement; daily snapshots | `intelligence/posture.py`, `posture_weights.py` |
+| Intelligence | Dome Score | Posture from computed factors and the weights in force; levers; movement; daily snapshots | `intelligence/posture.py`, `posture_weights.py` |
+| | Dome Score baseline | The five domains as pillars (weight, share, points); weights fixed once by one lead (manual or the published formula), locked, changed by a re-baseline a second lead approves; the AI reviews in cited words and never sets a weight; trend restated, archive as reported | `intelligence/dome_score.py`, `dome_baseline.py` |
+| | Executive view | The CISO's screen: headline figures against the period before, the agenda by due date in the viewer's day, every section, a cited brief | `api/executive.py` |
+| | Needs immediate attention | Recent critical (or high with an urgency signal) incident and DLP cases nobody has taken, and attack findings; one item per attack story; pickup time | `api/urgent.py` |
 | | CISO view | One document behind the Dome Score screen, the CyberDome reports and the brief | `intelligence/ciso.py` |
 | | Cross-tool cases | Rules X1-X4 over structured facts; one case per person; severity from agreement | `intelligence/crosstool.py` |
 | | Coverage and health | Controls per baseline device; findings from the tools' own health reports | `intelligence/control_coverage.py`, `tool_health.py` |
@@ -59,10 +62,13 @@ leaf any layer may call, and everything works without it.
 | | Earned autonomy | Decision types, stages, targets, AI decisions, promotion / demotion | `core/decisions.py` |
 | | Cases, actions, policy | Cases and evidence; the only execution path; L0-L4 policy, containment, kill switch | `core/cases.py`, `actions.py`, `policy.py` |
 | | Governance | Audit chain, access and roles, watch lists, ownership, notifications, scope | `core/audit.py`, `access.py`, `auth.py`, `watchlists.py`, `ownership.py`, `notify.py`, `scope.py` |
+| | Platform capabilities | Optional libraries probed: ok / off / not installed / broken, with impact and fix, on `/health`, Integrations, `config check`, a gauge and a finding | `core/capabilities.py` |
 | Connectors | NAM's tools | Fake mode on fixtures now; live through `HttpTransport` once each API is confirmed | `connectors/tools/` (`_paged.py` shared) |
 | | Capabilities | What each tool provides (record kinds and fields per capability); every workflow asks for capabilities, never products; module readiness (`capabilities --check`) | `connectors/capabilities.py` |
 | | Declared connectors | A plain REST tool connected by a definition file (no code): read-only, fixed converters, own host only; loaded with the code connectors | `connectors/declarative.py`, `config/connectors.d/` |
-| AI | LLM gateway | Budgets, per-person limits, model per feature, redaction, grounding and citation checks, circuit breaker | `llm/` |
+| AI | LLM gateway | Budgets, per-person limits, model per feature, redaction, grounding and citation checks, circuit breaker | `llm/gateway.py`, `usage_policy.py`, `redaction.py` |
+| | AI integration | The provider chosen in the console (in-house gateway via its SDK and a service account, OpenRouter, OpenAI-compatible, Anthropic, Azure AI Foundry); credentials sealed and write-only; *Test connection* | `llm/integration.py`, `llm/providers/` |
+| | Model versions | The provider's model list; each chosen model follows its line: checked upgrades in a generation, a new generation approved by an administrator, roll back | `llm/model_lines.py`, `llm/catalogue.py` |
 
 ## 3. Processes and deployment units
 
@@ -73,9 +79,11 @@ leaf any layer may call, and everything works without it.
 | `init-db` | Schema creation with the owner's credentials; grants the runtime role | Once per release |
 | PostgreSQL | All state, blobs (`SOC_BLOB_STORE=database`), the audit chain | HA per [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md) |
 | Model endpoint (optional) | NAM's own LLM gateway or a model in an Indian region | Outside the platform |
+| Windows host (alternative) | `serve` (and optionally the scheduler) as scheduled tasks under a service account behind IIS; local PostgreSQL | Two hosts behind a load balancer share the database ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md) §3.4) |
 
 Packages: `deploy/docker-compose.yml` (production defaults; `SOC_PRODUCT_SCOPE=${SOC_PRODUCT_SCOPE:-nam}`),
-`deploy/kubernetes/` (HA package, Azure and on-premises overlays). Details: [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md).
+`deploy/kubernetes/` (HA package, Azure and on-premises overlays), `deploy/windows/` (Windows Server hosts: install, IIS,
+PostgreSQL, backup). Details: [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md).
 
 ## 4. Jobs (NAM scope) and their order
 
@@ -95,6 +103,8 @@ On a first start every job is due at once and they run in this order:
 | 10 | `self_check` | 1 h | cross-surface consistency, audit chain, `audit.anchor` |
 | 11 | `notify` | 1 min | Teams / Slack / webhook delivery of findings above the threshold |
 | 12 | `actions` | 1 min | approved actions still waiting; stuck ones marked `unverified` |
+| 13 | `llm_catalogue` | 6 h | the model provider's models; checked same-generation upgrades; findings for new generations, retirement, expiring credentials |
+| 14 | `posture_snapshot` | 6 h | the executive view's headline figures for the day (`executive_snapshots`) |
 
 ## 5. Flows, step by step
 
@@ -139,6 +149,25 @@ On a first start every job is due at once and they run in this order:
 3. The `posture` job stores the day's score with its weights version; the CISO view computes levers (what would raise
    it most) and movement (why it changed since the oldest stored day of 30).
 4. The brief is written by rule; the model writes it only on request, citing P-numbered evidence.
+5. **The weights are a baseline.** One lead fixes the first one (`/dome-score/baseline`): by hand, or the published
+   formula's suggestion (`dome_baseline.suggest`: measured domains, coverage gaps, risky sign-ins, case mix, setup
+   answers) - each weight 5-40, together 100; the AI may review them (cited words; a statement proposing a value is
+   dropped). From then on only a re-baseline changes them: a reason, one lead proposes (with the impact on the
+   recalculated history), a different lead approves; each approval is a new `dome_score_baselines` version.
+6. **History is never rewritten.** The snapshot keeps each domain's score and the penalty counts; the trend is
+   recalculated under the weights in force (`restate`), the archive shows each day as reported.
+
+### 5.3A The executive view and what needs immediate attention
+
+1. `GET /executive` (role `ciso` only) computes the figures with the same functions as the screens they link to:
+   the Dome Score, open critical / high cases, median time to resolve, coverage, open DLP cases, automation rate;
+   each against the same figure on the stored day before the period (`executive_snapshots`, restated Dome Score).
+2. The agenda: open incident and DLP cases due from detection plus the response target (critical 4 h, high 1 day,
+   medium 3 days), waiting approvals per case, tuning rules and AI credentials ending, tools not delivering, the
+   highest findings - bucketed *Overdue / Today / Tomorrow / This week / Later* in the viewer's own day.
+3. *Write a brief* hands the figures to the model as K-numbered evidence; without a model the platform writes it.
+4. `GET /dashboard/urgent`: open incident, phishing and DLP cases from the last 24 h with no owner, critical or high
+   with an urgency signal (the risk engine's factors), and attack findings - one item per attack story.
 
 ### 5.4 An action, from recommendation to tool
 
@@ -180,13 +209,16 @@ connector configuration), job runs, and - with `SOC_BLOB_STORE=database` - encry
 
 **Tables added by the NAM build:** `dlp_alerts`, `ai_decisions`, `decision_stages` (targets in `system_flags`),
 `dlp_rule_proposals`, `config_snapshots`, `posture_snapshots`, `posture_weights`, `crosstool_cases`,
-`compliance_catalogues`, `compliance_assessments`, `pilot_outages`. New tables and new nullable columns reach an
+`compliance_catalogues`, `compliance_assessments`, `pilot_outages`; with the parity round: `dome_score_baselines`,
+`dome_score_analyses`, `executive_snapshots`, `llm_integrations`, `llm_secrets`, `llm_catalogue_models`,
+`llm_line_adoptions`. New tables and new nullable columns reach an
 existing database at start-up; anything else needs a scripted migration.
 
 **Record kinds** (`core/schema.py`) added: `dlp_incident`, `auth_risk`, `tool_health`, `edr_alert`; dimensions
 `data_protection`, `web`.
 
-**What leaves the deployment:** calls to NAM's own tools; the model endpoint (when on: pseudonymised prompts only, to
+**What leaves the deployment:** calls to NAM's own tools (no indicator is sent to an outside reputation service: the
+threat-intel fusion connector was removed); the model endpoint (when on: pseudonymised prompts only, to
 an approved https endpoint in NAM's environment or an Indian region); notification webhooks (finding title,
 severity, link). Nothing else. Details: [client_review/03_DATA_FLOW_AND_PROTECTION.md](client_review/03_DATA_FLOW_AND_PROTECTION.md).
 
@@ -194,15 +226,17 @@ severity, link). Nothing else. Details: [client_review/03_DATA_FLOW_AND_PROTECTI
 
 | Group | Screen | Shows |
 |---|---|---|
-| Operate | Dome Score | the CISO view: score, levers, movement, weights, coverage, health, DLP week, people, AI ladder, cross-tool cases, governance |
+| Command | Executive view | the CISO's screen (role `ciso` only): headline figures against the period before, the agenda by due date, posture, every section, a cited brief |
+| | Dome Score | the CISO view: greeting, what needs immediate attention, score, levers, movement, weights, coverage, health, DLP week, people, AI ladder, cross-tool cases, governance |
+| | Dome Score weights | the five domains as pillars, the baseline (fix once, re-baseline by a second lead), the AI's review, the history and its archive |
 | | Pilot scorecard | KPIs against baseline and target, AI agreement, outage log |
-| | Intelligence | risk ranking, correlated findings, analyst Q&A |
-| | Cases / Approvals | every case (DLP, cross-tool, incident); actions waiting for people |
+| Dome Agents | Intelligence, Cases, Approvals, Tuning, Automation policy, AI usage | risk ranking and analyst Q&A; every case (DLP, cross-tool, incident); actions waiting for people; tuning; the autonomy policy; AI budgets, *AI integration* and *Model versions* |
 | Domains | Data protection | the DLP queue, decision types, rule changes and classification findings |
-| Insight | Dome Graph · coverage | devices short of a control, tool health |
-| | Dome Connect · changes | configuration snapshots and changes |
-| Govern | Dome Comply | controls and evidence, deadlines, personal-data incidents, audit pack |
-| | Watch lists, Tuning, Integrations, Automation policy, AI usage, Reports, Access, Audit log | the platform essentials |
+| Dome Graph | Coverage and tool health | devices short of a control, tool health |
+| | Watch lists | block and exception lists |
+| Dome Connect | Integrations | tools, jobs, notifications, self-check, platform capabilities |
+| | Configuration changes | configuration snapshots and changes |
+| Dome Comply | Dome Comply, Reports, Audit log, Access | controls and evidence, deadlines, audit pack; reports; the audit trail; roles and keys |
 
 The inherited screens (Overview, Phishing, Vulnerabilities, Cloud posture, ATT&CK coverage, Shadow IT, Supplier risk)
 exist only in the `full` scope.

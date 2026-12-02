@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import urlparse
 
 import httpx
 
@@ -369,67 +369,6 @@ def _read_txt_iocs(file_path: Path) -> list[tuple[str, str, str]]:
     return rows
 
 
-def _harvest_from_abuseipdb() -> list[tuple[str, str, str]]:
-    """Harvest high-confidence malicious IPs from AbuseIPDB blacklist."""
-    if not settings.abuseipdb_api_key or not settings.enable_abuseipdb_lookup:
-        return []
-    try:
-        headers = {"Key": settings.abuseipdb_api_key, "Accept": "application/json"}
-        # Fetch the top 1000 IPs with confidence >= 90
-        params = {"confidenceMinimum": 90, "limit": 1000}
-        with httpx.Client(timeout=settings.threat_intel_harvest_timeout_seconds, follow_redirects=True) as client:
-            resp = client.get(settings.abuseipdb_blacklist_url, headers=headers, params=params)
-            resp.raise_for_status()
-            data = resp.json().get("data", [])
-            return [(item.get("ipAddress"), "ip", "abuseipdb_blacklist") for item in data if item.get("ipAddress")]
-    except Exception as e:
-        logger.warning(f"AbuseIPDB harvesting failed: {e}")
-        return []
-
-
-def _harvest_from_malwarebazaar() -> list[tuple[str, str, str]]:
-    """Harvest recent malware hashes from MalwareBazaar."""
-    if not settings.enable_malwarebazaar_lookup:
-        return []
-    try:
-        # MalwareBazaar API uses a POST with 'query' parameter (no API key needed for recent-sample queries)
-        
-        data = {"query": "get_recent", "selector": "100"}
-        with httpx.Client(timeout=settings.threat_intel_harvest_timeout_seconds, follow_redirects=True) as client:
-            resp = client.post(settings.malwarebazaar_api_url, data=data)
-            resp.raise_for_status()
-            items = resp.json().get("data", [])
-            return [(item.get("sha256_hash"), "hash", "malwarebazaar_recent") for item in items if item.get("sha256_hash")]
-    except Exception as e:
-        logger.warning(f"MalwareBazaar harvesting failed: {e}")
-        return []
-
-
-def _harvest_from_urlhaus() -> list[tuple[str, str, str]]:
-    """Harvest recent malicious URLs from URLhaus."""
-    if not settings.enable_urlhaus_lookup:
-        return []
-    try:
-        with httpx.Client(timeout=settings.threat_intel_harvest_timeout_seconds, follow_redirects=True) as client:
-            resp = client.get(settings.urlhaus_recent_csv_url)
-            resp.raise_for_status()
-            lines = resp.text.splitlines()
-            rows: list[tuple[str, str, str]] = []
-            for line in lines:
-                if line.startswith("#") or not line.strip():
-                    continue
-                # CSV format: id, dateadded, url, url_status, threat, ...
-                parts = line.split(",")
-                if len(parts) >= 3:
-                    url = parts[2].strip().strip('"')
-                    if url:
-                        rows.append((url, "url", "urlhaus_recent"))
-            return rows
-    except Exception as e:
-        logger.warning(f"URLhaus harvesting failed: {e}")
-        return []
-
-
 def _harvest_from_openphish() -> list[tuple[str, str, str]]:
     """Harvest phishing URLs from OpenPhish feed."""
     if not settings.enable_openphish_lookup:
@@ -452,10 +391,6 @@ def _harvest_external_feeds() -> list[tuple[str, str, str]]:
     logger.info("Starting external threat intelligence harvesting...")
     results: list[tuple[str, str, str]] = []
     
-    # Run harvesters sequentially (can be parallelized in future phases)
-    results.extend(_harvest_from_abuseipdb())
-    results.extend(_harvest_from_malwarebazaar())
-    results.extend(_harvest_from_urlhaus())
     results.extend(_harvest_from_openphish())
     
     logger.info(f"External harvesting complete. Found {len(results)} candidate IOCs.")
@@ -723,283 +658,6 @@ def _limit_indicators(values: list[str]) -> list[str]:
     return deduped
 
 
-def _otx_indicator_type(indicator: str) -> str:
-    kind = _ioc_type_for(indicator)
-    if kind == "ip":
-        return "IPv4"
-    if kind == "hash":
-        return "file"
-    return "domain"
-
-
-def _otx_score(candidates: list[str]) -> tuple[float, list[str]]:
-    if not settings.enable_otx_lookup:
-        return 0.0, []
-    if not settings.otx_api_key:
-        return 0.0, ["otx_not_configured"]
-
-    base_url = str(settings.otx_api_base_url).rstrip("/")
-    headers = {"X-OTX-API-KEY": settings.otx_api_key}
-    scores: list[float] = []
-    indicators: list[str] = []
-
-    started_at = time.monotonic()
-    with httpx.Client(timeout=_request_timeout()) as client:
-        for indicator in _limit_indicators(candidates):
-            if (time.monotonic() - started_at) >= _provider_time_budget_seconds():
-                indicators.append("otx_time_budget_exceeded")
-                break
-
-            indicator_type = _otx_indicator_type(indicator)
-            cache_key = f"{indicator_type}:{indicator}"
-            cached = _STORE.get_external_cache(
-                provider="otx",
-                indicator=cache_key,
-                max_age_seconds=max(60, int(settings.external_lookup_cache_ttl_seconds)),
-            )
-            if cached is not None:
-                cached_score, cached_indicators = cached
-                if cached_score > 0.0:
-                    scores.append(cached_score)
-                indicators.extend(cached_indicators)
-                continue
-
-            endpoint = f"{base_url}/api/v1/indicators/{indicator_type}/{quote(indicator, safe='')}/general"
-            try:
-                response = client.get(endpoint, headers=headers)
-                response.raise_for_status()
-                payload = response.json()
-                pulse_count = int((payload.get("pulse_info", {}) or {}).get("count", 0) or 0)
-                provider_score = 0.0
-                provider_indicators: list[str] = []
-                if pulse_count > 0:
-                    provider_score = min(1.0, 0.3 + (0.1 * pulse_count))
-                    provider_indicators.append(f"otx_hit:{indicator_type.lower()}:{indicator}")
-                _STORE.set_external_cache("otx", cache_key, provider_score, provider_indicators)
-                if provider_score > 0.0:
-                    scores.append(provider_score)
-                indicators.extend(provider_indicators)
-            except Exception:
-                fallback = _STORE.get_external_cache("otx", cache_key, None)
-                if fallback is not None:
-                    fb_score, fb_indicators = fallback
-                    if fb_score > 0.0:
-                        scores.append(fb_score)
-                    indicators.extend(fb_indicators)
-                    indicators.append("otx_cache_fallback")
-                    continue
-                indicators.append("otx_unavailable")
-                break
-
-    if not scores:
-        return 0.0, indicators
-    return _clamp(max(scores)), indicators
-
-
-def _abuseipdb_score(ips: list[str]) -> tuple[float, list[str]]:
-    if not settings.enable_abuseipdb_lookup:
-        return 0.0, []
-    if not settings.abuseipdb_api_key:
-        return 0.0, ["abuseipdb_not_configured"]
-
-    api_url = str(settings.abuseipdb_api_url).strip()
-    if not api_url:
-        return 0.0, ["abuseipdb_not_configured"]
-
-    headers = {"Key": settings.abuseipdb_api_key, "Accept": "application/json"}
-    scores: list[float] = []
-    indicators: list[str] = []
-
-    started_at = time.monotonic()
-    with httpx.Client(timeout=_request_timeout()) as client:
-        for ip in _limit_indicators(ips):
-            if (time.monotonic() - started_at) >= _provider_time_budget_seconds():
-                indicators.append("abuseipdb_time_budget_exceeded")
-                break
-
-            cached = _STORE.get_external_cache(
-                provider="abuseipdb",
-                indicator=ip,
-                max_age_seconds=max(60, int(settings.external_lookup_cache_ttl_seconds)),
-            )
-            if cached is not None:
-                cached_score, cached_indicators = cached
-                if cached_score > 0.0:
-                    scores.append(cached_score)
-                indicators.extend(cached_indicators)
-                continue
-
-            params = {"ipAddress": ip, "maxAgeInDays": "90"}
-            try:
-                response = client.get(api_url, headers=headers, params=params)
-                response.raise_for_status()
-                payload = response.json().get("data", {}) or {}
-                abuse_score = float(payload.get("abuseConfidenceScore", 0.0) or 0.0)
-                normalized = _clamp(abuse_score / 100.0)
-                provider_indicators: list[str] = []
-                if normalized > 0.0:
-                    scores.append(normalized)
-                if abuse_score >= 25.0:
-                    provider_indicators.append(f"abuseipdb_high_confidence:{ip}:{int(abuse_score)}")
-                _STORE.set_external_cache("abuseipdb", ip, normalized, provider_indicators)
-                indicators.extend(provider_indicators)
-            except Exception:
-                fallback = _STORE.get_external_cache("abuseipdb", ip, None)
-                if fallback is not None:
-                    fb_score, fb_indicators = fallback
-                    if fb_score > 0.0:
-                        scores.append(fb_score)
-                    indicators.extend(fb_indicators)
-                    indicators.append("abuseipdb_cache_fallback")
-                    continue
-                indicators.append("abuseipdb_unavailable")
-                break
-
-    if not scores:
-        return 0.0, indicators
-    return _clamp(max(scores)), indicators
-
-
-def _malwarebazaar_score(hashes: list[str]) -> tuple[float, list[str]]:
-    if not settings.enable_malwarebazaar_lookup:
-        return 0.0, []
-
-    api_url = str(settings.malwarebazaar_api_url).strip()
-    if not api_url:
-        return 0.0, ["malwarebazaar_not_configured"]
-
-    scores: list[float] = []
-    indicators: list[str] = []
-
-    started_at = time.monotonic()
-    with httpx.Client(timeout=_request_timeout()) as client:
-        for file_hash in _limit_indicators(hashes):
-            if (time.monotonic() - started_at) >= _provider_time_budget_seconds():
-                indicators.append("malwarebazaar_time_budget_exceeded")
-                break
-
-            cached = _STORE.get_external_cache(
-                provider="malwarebazaar",
-                indicator=file_hash,
-                max_age_seconds=max(60, int(settings.external_lookup_cache_ttl_seconds)),
-            )
-            if cached is not None:
-                cached_score, cached_indicators = cached
-                if cached_score > 0.0:
-                    scores.append(cached_score)
-                indicators.extend(cached_indicators)
-                continue
-
-            body = {"query": "get_info", "hash": file_hash}
-            try:
-                response = client.post(api_url, data=body)
-                response.raise_for_status()
-                payload = response.json()
-
-                status = str(payload.get("query_status", "")).lower()
-                provider_score = 0.0
-                provider_indicators: list[str] = []
-                if status == "ok" and payload.get("data"):
-                    provider_score = 0.95
-                    provider_indicators.append(f"malwarebazaar_hit:{file_hash[:16]}")
-                _STORE.set_external_cache("malwarebazaar", file_hash, provider_score, provider_indicators)
-                if provider_score > 0.0:
-                    scores.append(provider_score)
-                indicators.extend(provider_indicators)
-            except httpx.HTTPStatusError as e:
-                if e.response.status_code in {401, 403}:
-                    fallback = _STORE.get_external_cache("malwarebazaar", file_hash, None)
-                    if fallback is not None:
-                        fb_score, fb_indicators = fallback
-                        if fb_score > 0.0:
-                            scores.append(fb_score)
-                        indicators.extend(fb_indicators)
-                        indicators.append("malwarebazaar_cache_fallback")
-                        continue
-                    indicators.append("malwarebazaar_unauthorized")
-                else:
-                    indicators.append("malwarebazaar_unavailable")
-                break
-            except Exception:
-                fallback = _STORE.get_external_cache("malwarebazaar", file_hash, None)
-                if fallback is not None:
-                    fb_score, fb_indicators = fallback
-                    if fb_score > 0.0:
-                        scores.append(fb_score)
-                    indicators.extend(fb_indicators)
-                    indicators.append("malwarebazaar_cache_fallback")
-                    continue
-                indicators.append("malwarebazaar_unavailable")
-                break
-
-    if not scores:
-        return 0.0, indicators
-    return _clamp(max(scores)), indicators
-
-
-def _virustotal_hash_score(hashes: list[str]) -> tuple[float, list[str]]:
-    if not settings.enable_virustotal_hash_lookup:
-        return 0.0, []
-    if not settings.virustotal_api_key:
-        return 0.0, ["virustotal_hash_not_configured"]
-
-    headers = {"x-apikey": settings.virustotal_api_key}
-    scores: list[float] = []
-    indicators: list[str] = []
-
-    started_at = time.monotonic()
-    with httpx.Client(timeout=_request_timeout()) as client:
-        for file_hash in _limit_indicators(hashes):
-            if (time.monotonic() - started_at) >= _provider_time_budget_seconds():
-                indicators.append("virustotal_hash_time_budget_exceeded")
-                break
-
-            cached = _STORE.get_external_cache(
-                provider="virustotal_hash",
-                indicator=file_hash,
-                max_age_seconds=max(60, int(settings.external_lookup_cache_ttl_seconds)),
-            )
-            if cached is not None:
-                cached_score, cached_indicators = cached
-                if cached_score > 0.0:
-                    scores.append(cached_score)
-                indicators.extend(cached_indicators)
-                continue
-
-            endpoint = f"https://www.virustotal.com/api/v3/files/{quote(file_hash, safe='')}"
-            try:
-                response = client.get(endpoint, headers=headers)
-                response.raise_for_status()
-                stats = response.json().get("data", {}).get("attributes", {}).get("last_analysis_stats", {})
-                malicious = float(stats.get("malicious", 0.0) or 0.0)
-                suspicious = float(stats.get("suspicious", 0.0) or 0.0)
-                total = max(1.0, sum(float(v) for v in stats.values()))
-                score = min(1.0, (malicious + (0.5 * suspicious)) / total)
-                provider_indicators: list[str] = []
-                if score > 0.0:
-                    scores.append(score)
-                    provider_indicators.append(
-                        f"virustotal_hash_hit:{file_hash[:16]}:{int(malicious)}:{int(suspicious)}"
-                    )
-                _STORE.set_external_cache("virustotal_hash", file_hash, score, provider_indicators)
-                indicators.extend(provider_indicators)
-            except Exception:
-                fallback = _STORE.get_external_cache("virustotal_hash", file_hash, None)
-                if fallback is not None:
-                    fb_score, fb_indicators = fallback
-                    if fb_score > 0.0:
-                        scores.append(fb_score)
-                    indicators.extend(fb_indicators)
-                    indicators.append("virustotal_hash_cache_fallback")
-                    continue
-                indicators.append("virustotal_hash_unavailable")
-                break
-
-    if not scores:
-        return 0.0, indicators
-    return _clamp(max(scores)), indicators
-
-
 def _whois_score(domains: list[str]) -> tuple[float, list[str]]:
     """Score domains by registration age via the hardened domain_enrichment service.
 
@@ -1040,104 +698,16 @@ def _whois_score(domains: list[str]) -> tuple[float, list[str]]:
     return _clamp(max(scores)), indicators
 
 
-def _virustotal_domain_score(domains: list[str]) -> tuple[float, list[str]]:
-    if not settings.virustotal_api_key:
-        return 0.0, []
-
-    headers = {"x-apikey": settings.virustotal_api_key}
-    scores: list[float] = []
-    indicators: list[str] = []
-
-    started_at = time.monotonic()
-    with httpx.Client(timeout=_request_timeout()) as client:
-        for domain in _limit_indicators(domains):
-            if (time.monotonic() - started_at) >= _provider_time_budget_seconds():
-                indicators.append("virustotal_domain_time_budget_exceeded")
-                break
-
-            cached = _STORE.get_external_cache(
-                provider="virustotal_domain",
-                indicator=domain,
-                max_age_seconds=max(60, int(settings.external_lookup_cache_ttl_seconds)),
-            )
-            if cached is not None:
-                cached_score, cached_indicators = cached
-                if cached_score > 0.0:
-                    scores.append(cached_score)
-                indicators.extend(cached_indicators)
-                continue
-
-            endpoint = f"https://www.virustotal.com/api/v3/domains/{quote(domain, safe='')}"
-            try:
-                response = client.get(endpoint, headers=headers)
-                response.raise_for_status()
-                stats = response.json().get("data", {}).get("attributes", {}).get("last_analysis_stats", {})
-                malicious = float(stats.get("malicious", 0.0) or 0.0)
-                suspicious = float(stats.get("suspicious", 0.0) or 0.0)
-                total = max(1.0, sum(float(v) for v in stats.values()))
-                score = min(1.0, (malicious + (0.5 * suspicious)) / total)
-                provider_indicators: list[str] = []
-                if score > 0.0:
-                    scores.append(score)
-                    provider_indicators.append(
-                        f"virustotal_domain_hit:{domain}:{int(malicious)}:{int(suspicious)}"
-                    )
-                _STORE.set_external_cache("virustotal_domain", domain, score, provider_indicators)
-                indicators.extend(provider_indicators)
-            except Exception:
-                fallback = _STORE.get_external_cache("virustotal_domain", domain, None)
-                if fallback is not None:
-                    fb_score, fb_indicators = fallback
-                    if fb_score > 0.0:
-                        scores.append(fb_score)
-                    indicators.extend(fb_indicators)
-                    indicators.append("virustotal_domain_cache_fallback")
-                    continue
-                indicators.append("virustotal_domain_unavailable")
-                break
-
-    if not scores:
-        return 0.0, indicators
-    return _clamp(max(scores)), indicators
-
-
 def _external_enrichment_score(iocs: dict[str, list[str]]) -> tuple[float, list[str]]:
     domains = [str(item) for item in (iocs.get("domains") or [])]
-    ips = [str(item) for item in (iocs.get("ips") or [])]
-    hashes = [str(item) for item in (iocs.get("hashes") or [])]
     provider_scores: list[float] = []
     indicators: list[str] = []
 
     try:
-        otx_score, otx_indicators = _otx_score(domains + ips + hashes)
-        if otx_score > 0.0:
-            provider_scores.append(otx_score)
-        indicators.extend(otx_indicators)
-
-        abuseipdb_score, abuseipdb_indicators = _abuseipdb_score(ips)
-        if abuseipdb_score > 0.0:
-            provider_scores.append(abuseipdb_score)
-        indicators.extend(abuseipdb_indicators)
-
-        malwarebazaar_score, malwarebazaar_indicators = _malwarebazaar_score(hashes)
-        if malwarebazaar_score > 0.0:
-            provider_scores.append(malwarebazaar_score)
-        indicators.extend(malwarebazaar_indicators)
-
-        vt_hash_score, vt_hash_indicators = _virustotal_hash_score(hashes)
-        if vt_hash_score > 0.0:
-            provider_scores.append(vt_hash_score)
-        indicators.extend(vt_hash_indicators)
-        
         whois_score, whois_indicators = _whois_score(domains)
         if whois_score > 0.0:
             provider_scores.append(whois_score)
         indicators.extend(whois_indicators)
-
-        vt_domain_score, vt_domain_indicators = _virustotal_domain_score(domains)
-        if vt_domain_score > 0.0:
-            provider_scores.append(vt_domain_score)
-        indicators.extend(vt_domain_indicators)
 
     except Exception as exc:
         logger.warning(f"External enrichment failed: {exc}")
@@ -1227,17 +797,6 @@ def analyze(data: dict[str, Any]) -> dict[str, Any]:
         f"external_enrichment_score={external_score}",
     ]
     meta_indicators.extend(sender_indicators)
-    if any(
-        (
-            settings.enable_otx_lookup,
-            settings.enable_abuseipdb_lookup,
-            settings.enable_malwarebazaar_lookup,
-            settings.enable_virustotal_hash_lookup,
-        )
-    ):
-        meta_indicators.append("external_threat_enrichment_enabled")
-    else:
-        meta_indicators.append("external_threat_enrichment_disabled")
 
     # Domain enrichment (registrar, age, heuristic risk signals). Uses the
     # hardened, cached enrich_domains_from_email so this adds no extra WHOIS

@@ -65,8 +65,21 @@ called out where they apply, with the file to change.
 - **Compose reference:** `deploy/docker-compose.yml` (`postgres`, `platform-api`, `platform-scheduler`; the
   `engine` profile services are the ML engine's own legacy services and are **not** needed - the engine runs inside
   the platform process).
-- **Windows hosts** are supported (the platform is developed and fully tested on Windows 11 with SQLite and
-  PostgreSQL); containers on Linux are the recommended production shape.
+- **Windows Server hosts** have their own package, `deploy/windows/` (PowerShell 5.1):
+  * `install.ps1 -Python <python.exe>`: checks a 64-bit Python 3.11-3.13 installed for all users, installs from the
+    hash-pinned `requirements/windows-engine.lock` (`-NoEngine`: `windows.lock`; the NAM scope does not need the
+    engine), creates `C:\ProgramData\CyberDome\{config,secrets,admin,certs,data,logs,run,backups}` with least-privilege
+    NTFS permissions and a data key, runs `init-db` as the schema owner, registers the scheduled tasks
+    `\CyberDome\API` (and `\CyberDome\Scheduler` with `-SeparateScheduler`) under the service account, and runs
+    `config check` first. Re-running it upgrades in place.
+  * `run.ps1` (launcher: the settings file, the container image's production defaults, restart with back-off, a log
+    per start), `cyberdome.ps1 start|stop|restart|status|check` (stops the whole process tree),
+    `setup_postgres.ps1` (owner and runtime roles, TLS, a `pg_hba.conf` that refuses anything but local TLS),
+    `setup_iis.ps1` + `iis/web.config` (IIS + ARR reverse proxy, certificate by thumbprint, encoded paths kept),
+    `backup.ps1 -Register` (nightly `pg_dump` with retention), `uninstall.ps1` (keeps data unless `-RemoveData`).
+  * Settings: `C:\ProgramData\CyberDome\config\cyberdome.env` (template: `deploy/windows/cyberdome.env.example`);
+    secrets as `<NAME>_FILE` under `secrets\`. CI runs the suite on Windows Server with a real install from the lock.
+  Containers on Linux remain fully supported; a change to runtime behaviour must work on both.
 - **High availability and scaling:** the API is stateless (any number of replicas behind the proxy) and schedulers
   take renewed database leases, so several are safe and a dead one's job is taken over within two minutes. Set
   `SOC_BLOB_STORE=database` so stored e-mails and reports are in PostgreSQL, readable by every replica. The
@@ -499,7 +512,7 @@ The platform calls out only to what is configured. Allow, from the platform's po
 | The model endpoint (NAM's gateway, or the Indian-region model) | narrative, the AI's decisions and plans | only if `SOC_LLM_PROVIDER` is set; must be in `SOC_LLM_APPROVED_ENDPOINTS` |
 | Notification webhooks (Teams / Slack / SIEM) | findings above the threshold | if `SOC_NOTIFY_WEBHOOKS` is set (https only) |
 
-Nothing else: no public intelligence feed, no URL taken from a message, no telemetry. NAM's SIEM pushes **into**
+Nothing else: no outside indicator-reputation service (the threat-intelligence connector was removed), no public intelligence feed, no URL taken from a message, no telemetry. NAM's SIEM pushes **into**
 the platform (5.10); the SOAR will be called by the platform once M9 exists.
 
 ## 6. Connecting NAM's own LLM gateway
@@ -546,6 +559,21 @@ backend endpoint exposes:
 
 **Recommended:** `openai_compatible` against the gateway's OpenAI-compatible endpoint. One configuration reaches all
 three vendors, and different features can even use different vendors' models.
+
+**Two more ways in (round 41):**
+
+* **The gateway's own Python SDK with a service account** - `SOC_LLM_PROVIDER=enterprise_gateway` (or chosen in the
+  console). The SDK module is named only by `SOC_LLM_GATEWAY_SDK` (it exposes `Session`); `SOC_LLM_GATEWAY_SESSION_ARGS`
+  maps the credentials to the `Session(...)` arguments, `SOC_LLM_GATEWAY_CHAT_ARGS` adds per-size arguments,
+  `SOC_LLM_GATEWAY_SYSTEM_ARG` / `_MAX_TOKENS_ARG` / `_MODELS_CALL` name the rest. The service account's tokens are
+  entered in the console (sealed, write-only) or mounted as `SOC_LLM_GATEWAY_AUTH_TOKEN_FILE` /
+  `SOC_LLM_GATEWAY_SESSION_TOKEN_FILE`. The SDK is installed only in NAM's build: pass its hashed requirements file as
+  the BuildKit secret `gateway_sdk_lock` with its SHA-256 as `--build-arg GATEWAY_SDK_LOCK_SHA256=...` (Windows:
+  `install.ps1 -GatewaySdkLock <file> -GatewaySdkLockSha256 <hash>`).
+* **Chosen in the console** (*AI usage -> AI integration*, an administrator): Off, the in-house gateway, OpenRouter,
+  OpenAI-compatible, Anthropic or Azure AI Foundry, with the credentials and an optional expiry date. The console's
+  choice wins over `SOC_LLM_PROVIDER`; endpoints come only from `SOC_LLM_APPROVED_ENDPOINTS`. *Test connection* names
+  each failing step and its fix.
 
 ### 6.4 Configuration: OpenAI-compatible gateway (recommended)
 
@@ -638,7 +666,10 @@ redaction and fallbacks stay as they are. Add a test like `test_openai_compatibl
 
 ### 6.8 Verifying the LLM connection
 
-1. `GET /api/v1/llm/status` - provider, models, budget used, per-workflow latency.
+1. *AI usage -> AI integration -> Test connection* (or `POST /api/v1/admin/llm/integration/test`): provider, SDK,
+   credentials, the model list, an answer that passes the evidence check, token usage - each with its fix. Then
+   `GET /api/v1/llm/status` - provider, models, budget used, per-workflow latency. *Model versions* shows the lines
+   the platform follows (no version is hard-coded).
 2. Live test (sends a few small prompts; costs tokens):
    `SOC_LIVE_LLM=1 python -m pytest soc_platform/tests/test_live_llm.py -q`
 3. Full check including model-written report and deep analysis: `python scripts/verify_features.py --llm`
@@ -681,7 +712,7 @@ whether NAM's auditors require a named person on every closure (then DLP stays a
 4. Silverfort at `record` / `read`: identity-risk facts appear on DLP alerts; cross-tool cases may open.
 5. Review the recordings (`_scan.json`) and keep them only where NAM agrees; unset `SOC_RECORD_FIXTURES_DIR`.
 6. Week 2: capture the pilot baselines (*Pilot scorecard*); the SOC lead sets targets per KPI and per decision type;
-   the CISO agrees the Dome Score weights (two leads approve); the compliance team starts validating the catalogue.
+   the CISO agrees the Dome Score weights (a lead fixes them as the baseline on *Dome Score weights*; a later change is a re-baseline two leads approve); the compliance team starts validating the catalogue.
 
 ## 9. Production hardening checklist
 
@@ -726,7 +757,7 @@ whether NAM's auditors require a named person on every closure (then DLP stays a
 - [ ] `SOC_PRODUCT_SCOPE=nam` (the default); the model endpoint in NAM's environment or an Indian region (or
   `SOC_LLM_PROVIDER=none`); `SOC_LLM_REDACT_PII=1`.
 - [ ] Every NAM connector at stage `read` (Phase 1-2); its confirmed endpoint paths set; no tool left at `fake`.
-- [ ] Dome Score weights agreed with the CISO and approved by two leads; DLP decision-type targets set by NAM's SOC
+- [ ] Dome Score weights agreed with the CISO and fixed as the baseline (later changes: a re-baseline approved by a second lead); DLP decision-type targets set by NAM's SOC
   lead; the control catalogue validated by NAM's compliance team (two people).
 
 ## 10. Still to decide with NAM (do not assume)
@@ -740,7 +771,7 @@ whether NAM's auditors require a named person on every closure (then DLP stays a
 | Agreement target and minimum sample per decision type | nothing is promoted until set | Data protection screen |
 | Which actions NAM accepts as reversible | the Phase 3 autonomy policy | Automation policy |
 | Whether auditors require a named person on every closure | if yes, DLP stays at recommend | decision types |
-| The Dome Score weights | agreed with the CISO, approved by two leads | Dome Score screen |
+| The Dome Score weights | agreed with the CISO, fixed once as the baseline; a re-baseline needs a second lead | Dome Score weights screen |
 | NAM's CSCRF control list; confirmed regulatory deadlines | the catalogue is a draft; only CERT-In's 6 hours is in it, "to verify" | Dome Comply |
 | The baseline source (AD, CMDB or Intune export) | coverage is measured against it | `directory_export` |
 | Retention periods (CERT-In's 180 days for logs) and legal hold | retention settings | [OPERATIONS.md](OPERATIONS.md) |

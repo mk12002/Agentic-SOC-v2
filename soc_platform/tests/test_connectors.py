@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
 from soc_platform.connectors.base import SyncRunner
@@ -14,7 +17,7 @@ from soc_platform.core.policy import PolicyEngine
 from soc_platform.tests.conftest import person
 
 EXPECTED = {"crowdstrike", "defender_endpoint", "defender_office365", "entra", "rapid7", "wiz", "avanan", "umbrella",
-            "canary", "delinea_secret_server", "delinea_privilege_manager", "nvd", "epss", "cisa_kev", "threat_intel",
+            "canary", "delinea_secret_server", "delinea_privilege_manager", "nvd", "epss", "cisa_kev",
             "servicenow", "jira", "cmdb_csv", "sentinel", "generic_siem"}
 
 
@@ -85,8 +88,6 @@ def test_cross_tool_asset_resolution_collapses_same_hosts(session, reg):
     ("wiz", "host", "web01", "internet-exposed=True"),
     ("defender_office365", "domain", "login.micros0ft-helpdesk.com", "9 message"),
     ("avanan", "email_message", "<20260920090200.1111@micros0ft-helpdesk.com>", "verdict=clean"),
-    ("threat_intel", "ip", "185.220.101.4", "malicious"),
-    ("threat_intel", "hash", "a3f5c0e1b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8b0d2f4a6", "MalwareBazaar"),
     ("nvd", "cve", "CVE-2021-44228", "CVSS 10.0"),
     ("epss", "cve", "CVE-2021-44228", "EPSS 0.976"),
     ("cisa_kev", "cve", "CVE-2024-21412", "is on CISA KEV"),
@@ -131,12 +132,6 @@ def test_actions_registry_routes_endpoint_isolation(session, reg, lead):
     assert rb.status == "executed"
     calls = reg.instance("crowdstrike").transport.calls
     assert any(c["params"] == {"action_name": "lift_containment"} for c in calls)
-
-
-def test_threat_intel_fusion_attributes_every_source(reg):
-    e = reg.get("threat_intel").enrich("domain", "micros0ft-helpdesk.com")
-    assert e["verdict"] == "malicious"
-    assert {"virustotal", "otx", "urlhaus", "threatfox"} <= set(e["sources"])
 
 
 def test_registry_status_lists_everything(reg):
@@ -364,33 +359,22 @@ def test_microsoft_apps_can_sign_in_with_a_certificate_instead_of_a_secret(monke
     mde_transport({"tenant_id": "tid", "client_id": "cid", "client_secret": "s3cret", "client_certificate": None})
 
 
-def test_internal_indicators_are_never_sent_to_outside_reputation_services(monkeypatch):
-    # An incident names internal addresses and hosts, and reported mail links to the organisation's own sites: asking
-    # VirusTotal, Shodan or AbuseIPDB about them would disclose the organisation's internal structure.
-    from soc_platform.config import get_settings
-    from soc_platform.connectors.tools.threat_intel import internal_indicator
+def test_no_outside_indicator_reputation_service_is_used():
+    """VirusTotal, AbuseIPDB, AlienVault OTX, URLhaus, ThreatFox, MalwareBazaar, GreyNoise and Shodan were removed on
+    purpose: no connector, setting, fixture or code path may reach them again (the platform and the ML engine)."""
+    import soc_platform
 
-    org = ["acme-demo.com"]
-    for t, v in [("ip", "10.20.30.40"), ("ip", "192.168.1.5"), ("ip", "127.0.0.1"), ("ip", "fe80::1"), ("ip", "fd00::7"),
-                 ("domain", "web01"), ("domain", "fs01.corp"), ("domain", "acme-demo.com"),
-                 ("domain", "intranet.acme-demo.com"), ("url", "https://sharepoint.acme-demo.com/x?y=1"),
-                 ("url", "http://10.1.1.1/admin"), ("url", "https://[fd00::1]/")]:
-        assert internal_indicator(t, v, org), (t, v)
-    for t, v in [("ip", "185.220.101.4"), ("domain", "micros0ft-helpdesk.com"), ("domain", "acme-demo.com.evil.io"),
-                 ("url", "https://login.micros0ft-helpdesk.com/verify"), ("hash", "a3f5c0e1")]:
-        assert internal_indicator(t, v, org) is None, (t, v)
-
-    monkeypatch.setenv("SOC_ORG_DOMAINS", "acme-demo.com")
-    get_settings.cache_clear()
-    try:
-        ti = ConnectorRegistry.all_fake().get("threat_intel")
-        asked = []
-        monkeypatch.setattr(ti, "_q", lambda *a, **k: asked.append(a) or {})
-        result = ti.enrich("ip", "10.0.0.5")
-        assert result["verdict"] == "not_checked" and result["withheld"] and asked == []
-        assert "not sent to outside sources" in ti.lookup("domain", "intranet.acme-demo.com").summary
-    finally:
-        get_settings.cache_clear()
+    banned = re.compile(r"virustotal|abuseipdb|alienvault|\botx\b|urlhaus|threatfox|malwarebazaar|mb-api\.abuse|"
+                        r"greynoise|shodan", re.IGNORECASE)
+    for m in discover().values():
+        assert not banned.search(" ".join([m.name, m.tool, m.vendor, m.description] + [c.name for c in m.config])), m.name
+    root = Path(soc_platform.__file__).parent
+    hits = [str(p.relative_to(root)) for p in root.rglob("*")
+            if p.suffix in {".py", ".json", ".yaml", ".yml", ".js", ".html"} and "tests" not in p.parts
+            and banned.search(p.read_text(encoding="utf-8", errors="ignore"))]
+    assert hits == []
+    cfg = (root.parent / "config" / "connectors.yaml").read_text(encoding="utf-8")
+    assert "threat_intel:" not in cfg and not banned.search(cfg)
 
 
 def test_a_host_lookup_uses_the_known_device_id_and_never_matches_a_similar_name():

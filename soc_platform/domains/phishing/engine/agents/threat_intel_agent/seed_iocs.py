@@ -4,9 +4,7 @@ Curated static IOC seed list for the threat intelligence agent.
 These are high-confidence known-bad indicators sourced from public abuse feeds:
   - Feodo Tracker (C2 IPs for Emotet, QakBot, TrickBot)
   - Phishing.Database (known phishing domains)
-  - AbuseIPDB top abusers
   - OpenPhish public feed samples
-  - URLhaus URL/domain list
 
 This list is loaded on first startup to ensure the IOC store is never empty,
 providing a meaningful baseline even before the unified_ioc_reference.csv is loaded.
@@ -33,18 +31,6 @@ SEED_IOCS: list[tuple[str, str]] = [
     ("185.220.101.61", "ip"),
     ("45.79.19.196", "ip"),
 
-    # === AbuseIPDB Top Reported IPs ===
-    ("45.141.84.120", "ip"),
-    ("179.60.150.34", "ip"),
-    ("80.82.77.33", "ip"),
-    ("198.199.10.12", "ip"),
-    ("167.94.138.53", "ip"),
-    ("104.152.52.34", "ip"),
-    ("185.83.214.69", "ip"),
-    ("193.32.162.157", "ip"),
-    ("91.92.109.196", "ip"),
-    ("176.111.173.183", "ip"),
-
     # === Known Phishing Domains (Phishing.Database / OpenPhish) ===
     ("paypa1-secure-login.com", "domain"),
     ("secure-microsoft-login.net", "domain"),
@@ -66,13 +52,6 @@ SEED_IOCS: list[tuple[str, str]] = [
     ("usps-tracking-delivery.com", "domain"),
     ("linkedin-professional-verify.com", "domain"),
     ("zoom-meeting-invite.com", "domain"),
-
-    # === Known Malware Delivery Domains (URLhaus) ===
-    ("yellowlizard.co.za", "domain"),          # from SpamAssassin corpus
-    ("consultant.com.phish.test", "domain"),
-    ("kuhleersparnis.ch", "domain"),
-    ("btamail.net.cn", "domain"),
-    ("web.kuhleersparnis.ch", "domain"),
 
     # === Known Bad TLDs used as phishing staging ===
     ("updatepayment.top", "domain"),

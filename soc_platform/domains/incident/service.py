@@ -431,9 +431,6 @@ class IncidentService:
             dims.add("privileged_access")
         if any_sig("endpoint_alerts") or any_sig("malicious"):
             dims.add("endpoint")
-        if any_sig("verdict", lambda v: v == "malicious"):
-            factors["threat_intel_malicious"] = True
-            dims.add("threat_intel")
         if any_sig("allowed") or any_sig("clicks"):
             factors["destination_reached"] = True
             dims.add("dns")
@@ -552,29 +549,29 @@ class IncidentService:
                                        cite(lambda e, s: s.get("sensitive_access")),
                                        expected_impact="Invalidates the exposed credential",
                                        blast_radius="services using the secret must pick up the new value", priority=20))
+        # indicators to block, judged by the organisation's own tools: a domain Umbrella puts in a security category,
+        # a file the EDR determines is malware (no outside reputation service is asked)
         seen: set[tuple[str, str]] = set()
         for e, s in sig:
-            if e.source_tool != "threat_intel" or s.get("verdict") != "malicious":
-                continue
-            lookup, value = (e.data or {}).get("lookup"), (e.data or {}).get("value")
-            if lookup == "url":
-                domain = re.sub(r"^https?://", "", value).split("/")[0]
-                items = [("domain", domain), ("url", value)]
+            lookup, value = (e.data or {}).get("lookup"), str((e.data or {}).get("value") or "")
+            if lookup == "domain" and s.get("security_categories") and "." in value:
+                itype, why = "domain", f"Umbrella classifies {value} as {', '.join(s['security_categories'])}."
+            elif lookup == "hash" and s.get("malicious") is True and value:
+                itype, why = "sha256", f"{e.source_tool} determines file {value[:16]}... is malware."
             else:
-                items = [({"hash": "sha256"}.get(lookup, lookup), value)]
-            for itype, v in items:
-                if (itype, v) in seen:
-                    continue
-                seen.add((itype, v))
-                tgt = [{"type": "indicator", "id": v, "value": v, "indicator_type": itype}]
-                ref = [by_row[e.id]] if e.id in by_row else []
-                if itype == "domain":
-                    recs.append(Recommendation("dns.block_domain", tgt, f"Threat intel rates {v} malicious.", ref,
-                                               expected_impact="Blocks resolution org-wide at Umbrella",
-                                               blast_radius="1 domain", priority=25))
-                recs.append(Recommendation("indicator.block", tgt, f"Block {itype} {v} on endpoints.", ref,
-                                           expected_impact="EDR blocks the indicator", blast_radius="1 indicator",
-                                           priority=26))
+                continue
+            if (itype, value) in seen:
+                continue
+            seen.add((itype, value))
+            tgt = [{"type": "indicator", "id": value, "value": value, "indicator_type": itype}]
+            ref = [by_row[e.id]] if e.id in by_row else []
+            if itype == "domain":
+                recs.append(Recommendation("dns.block_domain", tgt, why, ref,
+                                           expected_impact="Blocks resolution org-wide at Umbrella",
+                                           blast_radius="1 domain", priority=25))
+            recs.append(Recommendation("indicator.block", tgt, f"Block {itype} {value} on endpoints. {why}", ref,
+                                       expected_impact="EDR blocks the indicator", blast_radius="1 indicator",
+                                       priority=26))
         if high:
             alerts = self._source_alert_ids(case.id)
             recs.append(Recommendation("ticket.create", [], "Track containment and follow-up in ITSM.", [],

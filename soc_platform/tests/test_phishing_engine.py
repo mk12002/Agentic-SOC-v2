@@ -1,4 +1,4 @@
-"""The trained ML engine (seven agents, one per e-mail component) inside the platform's phishing pipeline.
+"""The trained ML engine (one agent per e-mail component) inside the platform's phishing pipeline.
 
 The rest of the suite runs the heuristic analyser only (conftest pins SOC_PHISHING_ENGINE=0) so it stays fast and
 does not need PyTorch. These tests prove the engine and the platform work together: every agent answers, the two
@@ -56,13 +56,11 @@ def test_an_engine_only_moderate_alarm_on_an_authenticated_sender_goes_to_an_ana
 
 
 def test_engine_status_notes_are_not_evidence():
-    # every status / absence note the seven agents emitted on the corpus (listed from a real run)
+    # every status / absence note the agents emit on the corpus (listed from a real run)
     for note in ("ml_header_model_used", "urls_analyzed=2", "heuristic_risk=0.2", "ml_slm_label:Legitimate",
                  "ml_slm_confidence:0.9499", "ml_attachment_model_used_ensemble_3", "no_attachments",
-                 "no_attachments_for_sandbox", "sandbox_local_docker_disabled", "abuseipdb_not_configured",
-                 "external_enrichment_score=0", "external_threat_enrichment_enabled", "local_match_score=0",
-                 "malwarebazaar_unauthorized", "no_local_ioc_hits", "otx_not_configured", "external_lookups_enabled",
-                 "google_safe_browsing_not_configured", "urlhaus_unauthorized", "virustotal_not_configured",
+                 "no_attachments_for_sandbox", "sandbox_local_docker_disabled", "external_lookups_enabled",
+                 "google_safe_browsing_not_configured",
                  "no_urls_detected", "missing_data:short_smtp_trace", "confidence_capped_low_evidence",
                  "ml_content_label:Legitimate"):
         assert az.ENGINE_STATUS_NOTE.search(note), note
@@ -123,7 +121,8 @@ def test_every_agent_scores_a_reported_email_inside_the_platform_pipeline(sessio
     v = ph.process(sub.id)
     detail = v["assessment"]["backend_detail"]
     assert v["completeness"]["analysis_backend"] == "engine+heuristic"
-    assert set(detail["engine"]["agent_scores"]) == AGENTS - {"sandbox_agent"}  # all six in-platform agents answered
+    # all five in-platform agents answered (no sandbox without a detonation host; no outside threat intel)
+    assert set(detail["engine"]["agent_scores"]) == AGENTS - {"sandbox_agent", "threat_intel_agent"}
     assert v["completeness"]["missing_agents"] == []
     assert v["case"]["verdict"] == "malicious" and detail["engine"]["verdict"] == "malicious"
     engine_signals = [s for s in v["assessment"]["signals"] if s["agent"] in {a.replace("_agent", "") for a in AGENTS}]
@@ -138,11 +137,10 @@ def test_the_combined_analysis_misses_no_phishing_in_the_labelled_corpus(engine)
     """Measured on the built-in corpus (small and synthetic - see docs/TEST_REPORT.md for what that does and does
     not show): the combined analysis detects every malicious or suspicious message, and no legitimate message is
     declared malicious (a disputed one goes to an analyst as suspicious)."""
-    from soc_platform.connectors.registry import ConnectorRegistry
     from soc_platform.domains.phishing.agents.decompose import decompose
     from soc_platform.domains.phishing.supplier import load_suppliers
 
-    heur = az.HeuristicAnalyzer(org_domains=["acme-demo.com"], threat_intel=ConnectorRegistry.all_fake().get("threat_intel"),
+    heur = az.HeuristicAnalyzer(org_domains=["acme-demo.com"],
                                 partner_domains=[d for sup in load_suppliers() for d in sup.domains])
     combined = CompositeAnalyzer(heur, engine)
     labels = json.loads((CORPUS / "labels.json").read_text())
@@ -157,20 +155,20 @@ def test_the_combined_analysis_misses_no_phishing_in_the_labelled_corpus(engine)
 
 # ---------------------------------------------------------------- the platform's data feeding the models
 
-def test_the_threat_intel_agent_is_fed_by_the_platforms_intel_sources():
-    none = az.platform_threat_intel_result([])
-    assert none["risk_score"] == 0.0 and none["indicators"] == [] and none["source"] == "platform_threat_intel"
-    hit = az.platform_threat_intel_result([{"type": "domain", "value": "micros0ft-helpdesk.com", "verdict": "malicious",
-                                            "sources_hit": 3}, {"type": "ip", "value": "203.0.113.9", "verdict": "clean"}])
-    assert hit["risk_score"] == 1.0 and hit["indicators"] == ["ti_malicious:domain:micros0ft-helpdesk.com (3 sources)"]
-    assert az.platform_threat_intel_result([{"type": "domain", "value": "x.top", "verdict": "suspicious"}])["risk_score"] == 0.45
+def test_the_threat_intel_agent_does_not_run_inside_the_platform():
+    """The engine's threat-intel agent read the platform's multi-source reputation verdicts (outside
+    indicator-reputation services), which were removed: it is no longer run, and no reliability entry lets it corroborate a verdict."""
+    agents = {n: object() for n in AGENTS}
+    assert "threat_intel_agent" not in az.EngineAnalyzer.active_agents(agents)
+    assert "threat_intel_agent" not in az.MODEL_RELIABILITY
+    assert not hasattr(az, "platform_threat_intel_result")
 
 
 def test_the_sandbox_agent_runs_only_with_a_detonation_host(monkeypatch):
     agents = {n: object() for n in AGENTS}
     monkeypatch.delenv("SOC_PHISHING_SANDBOX", raising=False)
     assert "sandbox_agent" not in az.EngineAnalyzer.active_agents(agents)
-    assert set(az.EngineAnalyzer.active_agents(agents)) == AGENTS - {"sandbox_agent"}
+    assert set(az.EngineAnalyzer.active_agents(agents)) == AGENTS - {"sandbox_agent", "threat_intel_agent"}
     monkeypatch.setenv("SOC_PHISHING_SANDBOX", "1")
     assert "sandbox_agent" in az.EngineAnalyzer.active_agents(agents)
 
@@ -260,7 +258,7 @@ def test_the_engine_makes_no_outbound_connection_in_offline_mode(engine, monkeyp
 
     object.__setattr__(engine_settings, "azure_ocr_endpoint", "https://ocr.example.invalid/")   # as if read from .env
     object.__setattr__(engine_settings, "azure_ocr_key", "a-real-looking-key")
-    object.__setattr__(engine_settings, "enable_urlhaus_lookup", True)
+    object.__setattr__(engine_settings, "enable_openphish_lookup", True)
     attempts = []
     real_connect = socket.socket.connect
 
@@ -283,7 +281,7 @@ def test_the_engine_makes_no_outbound_connection_in_offline_mode(engine, monkeyp
     finally:
         monkeypatch.setattr(socket.socket, "connect", real_connect)
     assert attempts == [], attempts
-    assert engine_settings.azure_ocr_key is None and engine_settings.enable_urlhaus_lookup is False
+    assert engine_settings.azure_ocr_key is None and engine_settings.enable_openphish_lookup is False
 
 
 def test_the_engine_never_writes_its_ioc_store_into_the_source_tree(monkeypatch):
@@ -334,3 +332,14 @@ def test_sender_reputation_stays_quiet_when_the_engine_database_is_off(monkeypat
     finally:
         engine_log.remove(sink)
     assert called == [] and warnings == []
+
+
+@needs_models
+def test_the_attachment_agent_scans_with_its_yara_rules_on_every_host():
+    """yara-python was once left out on Windows (a requirements marker): the attachment agent silently skipped its
+    rules there, so a macro or script attachment scored lower on a Windows host than in the container."""
+    from soc_platform.domains.phishing.engine.agents.attachment_agent import agent
+
+    assert agent._yara_compiled is not None
+    hits = {m.rule for m in agent._yara_compiled.match(data=b"Sub AutoOpen()\n Shell \"calc\"\nEnd Sub")}
+    assert hits == {"Suspicious_Macro"}

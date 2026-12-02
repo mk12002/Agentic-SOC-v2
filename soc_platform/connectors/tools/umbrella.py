@@ -125,10 +125,15 @@ class UmbrellaConnector(ToolConnector):
                 rows = self.activity(domain=value, since=context.get("since", "-7days"))
                 allowed = [r for r in rows if r.get("verdict") == "allowed"]
                 ids = sorted({i.get("label") for r in rows for i in r.get("identities") or []})
+                # Umbrella's own classification (malware, phishing, command and control...): the platform's verdict on
+                # a destination comes from the organisation's DNS security tool, not from outside reputation services
+                security = sorted({str(c.get("label")) for r in rows for c in r.get("categories") or []
+                                   if c.get("type") == "security" and c.get("label")})
                 recs = [x for r in rows for x in self.normalize("dns_activity", r)]
                 return ok_lookup(self, recs, f"{value}: {len(rows)} request(s) ({len(allowed)} allowed, "
-                                             f"{len(rows) - len(allowed)} blocked) from {ids or 'no identities'}",
-                                 requests=len(rows), allowed=len(allowed), identities=ids)
+                                             f"{len(rows) - len(allowed)} blocked) from {ids or 'no identities'}"
+                                             + (f"; Umbrella security categories: {', '.join(security)}" if security else ""),
+                                 requests=len(rows), allowed=len(allowed), identities=ids, security_categories=security)
             if entity_type in {"host", "ip"}:
                 rows = self.activity(ip=value) if entity_type == "ip" else [
                     r for r in self.activity() if any(str(i.get("label", "")).lower() == value.lower()
@@ -147,7 +152,7 @@ class UmbrellaConnector(ToolConnector):
         dl = self.settings.get("block_list_id")
         domains = [t["value"] for t in targets if t.get("type") == "indicator" and t.get("indicator_type") in {"domain", "url"}]
         body = self.post(f"/policies/v2/destinationlists/{dl}/destinations",
-                         json=[{"destination": d, "comment": params.get("reason", "SOC platform")} for d in domains])
+                         json=[{"destination": d, "comment": params.get("reason", "CyberDome")} for d in domains])
         return {"blocked": domains, "destination_list": dl, "response": body}
 
     def unblock(self, params: dict, targets: list) -> dict:

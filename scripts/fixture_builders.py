@@ -604,39 +604,6 @@ def cisa_kev() -> None:
             for c, m in CVES.items() if m["kev"]]})])
 
 
-def threat_intel() -> None:
-    dom, udom, ip = PHISH["sender_domain"], PHISH["url_domain"], TOR_IP
-    bad = {"last_analysis_stats": {"malicious": 14, "suspicious": 3, "harmless": 50, "undetected": 20}}
-    write("threat_intel", [
-        route("GET", rf"^/vt/api/v3/domains/({dom}|{udom})$", {"data": {"attributes": bad}}),
-        route("GET", rf"^/vt/api/v3/ip_addresses/{ip}$", {"data": {"attributes": {
-            "last_analysis_stats": {"malicious": 9, "suspicious": 2, "harmless": 60, "undetected": 20}}}}),
-        route("GET", rf"^/vt/api/v3/files/{PAYLOAD_SHA}$", {"data": {"attributes": {
-            "last_analysis_stats": {"malicious": 38, "suspicious": 0, "harmless": 0, "undetected": 30}}}}),
-        route("GET", r"^/vt/api/v3/urls/aHR0cHM6Ly9sb2dpbi5taWNyb3MwZnQ", {"data": {"attributes": bad}}),
-        route("GET", r"^/vt/", {"data": {"attributes": {"last_analysis_stats": {"malicious": 0, "harmless": 70,
-                                                                                "undetected": 10}}}}),
-        route("GET", r"^/abuseipdb/api/v2/check$", {"data": {"abuseConfidenceScore": 100, "totalReports": 1840,
-                                                             "isp": "Tor exit", "isTor": True}}, params={"ipAddress": ip}),
-        route("GET", r"^/abuseipdb/api/v2/check$", {"data": {"abuseConfidenceScore": 0, "totalReports": 0}}),
-        route("GET", rf"^/otx/api/v1/indicators/.*({dom}|{udom}|{ip}|{PAYLOAD_SHA})", {"pulse_info": {"count": 4}}),
-        route("GET", r"^/otx/", {"pulse_info": {"count": 0}}),
-        route("POST", r"^/urlhaus/v1/", {"query_status": "ok", "threat": "phishing", "url_status": "online"},
-              body_contains="micros0ft"),
-        route("POST", r"^/urlhaus/v1/", {"query_status": "no_results"}),
-        route("POST", r"^/threatfox/api/v1/$", {"query_status": "ok", "data": [
-            {"malware_printable": "Unknown Loader", "threat_type": "payload_delivery"}]}, body_contains=PAYLOAD_SHA),
-        route("POST", r"^/threatfox/api/v1/$", {"query_status": "no_result", "data": "no results"}),
-        route("POST", r"^/malwarebazaar/api/v1/$", {"query_status": "ok", "data": [
-            {"signature": "PowerShell Loader", "file_type": "ps1"}]}, body_contains=PAYLOAD_SHA),
-        route("POST", r"^/malwarebazaar/api/v1/$", {"query_status": "hash_not_found"}),
-        route("GET", rf"^/greynoise/v3/community/{ip}$", {"noise": True, "riot": False, "classification": "malicious",
-                                                          "name": "Tor exit node"}),
-        route("GET", r"^/greynoise/v3/community/", {"noise": False, "riot": False, "classification": "unknown"}),
-        route("GET", r"^/shodan/shodan/host/", {"ports": [22, 80, 443, 9001], "org": "Tor relay", "tags": ["tor"]}),
-    ])
-
-
 def servicenow() -> None:
     # sysparm_display_value=all: every field is {"value", "display_value"}; timestamp values are UTC,
     # their display values are in the API user's timezone (IST here)
@@ -810,7 +777,7 @@ def generic_siem() -> None:
 
 
 BUILDERS = [defender_endpoint, defender_office365, entra, defender_identity, rapid7, wiz, umbrella, canary, delinea_secret_server,
-            delinea_privilege_manager, avanan, nvd, epss, cisa_kev, threat_intel, servicenow, jira, cmdb_csv,
+            delinea_privilege_manager, avanan, nvd, epss, cisa_kev, servicenow, jira, cmdb_csv,
             sentinel, generic_siem]
 
 from fixture_builders_nam import BUILDERS as _NAM_BUILDERS  # the data-protection stack's tools

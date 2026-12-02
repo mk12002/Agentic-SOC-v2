@@ -59,7 +59,7 @@ def _generate_threat_intel() -> None:
         writer = csv.writer(fh)
         writer.writerow(["domain", "source", "first_seen"])
         for d in domains:
-            writer.writerow([d, random.choice(["phishtank", "openphish", "urlhaus", "otx"]),
+            writer.writerow([d, random.choice(["phishtank", "openphish"]),
                              f"2026-{random.randint(1,3):02d}-{random.randint(1,28):02d}"])
     print(f"  ✓ IOC domains: {len(domains)} entries → {dom_dir / 'malicious_domains.csv'}")
 
@@ -71,7 +71,7 @@ def _generate_threat_intel() -> None:
         writer = csv.writer(fh)
         writer.writerow(["ip", "source", "abuse_score"])
         for ip in ips:
-            writer.writerow([ip, random.choice(["abuseipdb", "shodan", "otx"]),
+            writer.writerow([ip, random.choice(["feodotracker", "local"]),
                              random.randint(50, 100)])
     print(f"  ✓ IOC IPs: {len(ips)} entries → {ip_dir / 'malicious_ips.csv'}")
 
@@ -85,7 +85,7 @@ def _generate_threat_intel() -> None:
         writer.writerow(["url", "threat_type", "source"])
         for u in urls:
             writer.writerow([u, random.choice(["phishing", "malware_download", "c2", "scam"]),
-                             random.choice(["urlhaus", "phishtank", "openphish"])])
+                             random.choice(["phishtank", "openphish"])])
     print(f"  ✓ IOC URLs: {len(urls)} entries → {url_dir / 'malicious_urls.csv'}")
 
 

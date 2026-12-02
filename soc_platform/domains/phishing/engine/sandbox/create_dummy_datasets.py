@@ -31,11 +31,11 @@ def create_dummy_data():
     # 4. Threat Intel IOCs
     ioc_dir = base_dir / "threat_intelligence"
     ioc_dir.mkdir(parents=True, exist_ok=True)
-    with open(ioc_dir / "abuseipdb.csv", "w") as f:
-        f.write("indicator,type,source\n192.168.1.100,ip,abuseipdb\nmalicious-domain.com,domain,abuseipdb\n")
-    with open(ioc_dir / "urlhaus.json", "w") as f:
-        f.write('{"indicator": "http://bad-url.com", "type": "url", "source": "urlhaus"}\n')
-        f.write('{"indicator": "http://worse-url.com", "type": "url", "source": "urlhaus"}\n')
+    with open(ioc_dir / "local_iocs.csv", "w") as f:
+        f.write("indicator,type,source\n192.168.1.100,ip,local\nmalicious-domain.com,domain,local\n")
+    with open(ioc_dir / "local_urls.json", "w") as f:
+        f.write('{"indicator": "http://bad-url.com", "type": "url", "source": "local"}\n')
+        f.write('{"indicator": "http://worse-url.com", "type": "url", "source": "local"}\n')
 
 if __name__ == "__main__":
     create_dummy_data()

@@ -112,3 +112,5 @@ from outside the cluster.
 | config_snapshot | 24 h | configuration exports of the tools that offer them |
 | weekly_reports | 7 days | the CISO weekly brief |
 | intelligence, retention, self_check, notify, actions | 10 min - 24 h | correlation, pruning, consistency, notifications, approved actions |
+| posture_snapshot | 6 h | the executive view's figures for the day |
+| llm_catalogue | 6 h | the model provider's models; checked upgrades of each followed model line |

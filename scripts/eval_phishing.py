@@ -8,8 +8,8 @@ that estate's own fixtures, organisation domain and suppliers), and any --extra 
 folder of real reported mail that must never be committed).
 
 With --engine three backends are scored: the heuristic analyser, the ML engine, and the two combined as the platform
-combines them (CompositeAnalyzer.fuse). The engine gets the same platform context as in production (the heuristic's
-threat-intel results; the recipient's contact history, department and arrival time) unless --no-context is given, so
+combines them (CompositeAnalyzer.fuse). The engine gets the same platform context as in production (the
+recipient's contact history, department and arrival time) unless --no-context is given, so
 the effect of that context can be measured. Each model is also scored on its own ("per_model"). Engine runs offline:
 external lookups and LLM calls disabled.
 """
@@ -90,8 +90,7 @@ def main() -> None:
                 os.environ["SOC_SUPPLIERS_FILE"] = str(estate / "suppliers.yaml")
             org = json.loads((estate / "estate.json").read_text()).get("org", org) if (estate / "estate.json").exists() else org
         reg = ConnectorRegistry.all_fake()
-        heur = HeuristicAnalyzer(org_domains=[org], threat_intel=reg.get("threat_intel"),
-                                 partner_domains=[d for sup in load_suppliers() for d in sup.domains])
+        heur = HeuristicAnalyzer(org_domains=[org], partner_domains=[d for sup in load_suppliers() for d in sup.domains])
         entra = reg.get("entra")
 
         def department_of(upn: str, entra=entra) -> str | None:
@@ -110,7 +109,6 @@ def main() -> None:
                    "label": label, "heuristic": h.verdict, "heuristic_score": h.score, "heuristic_ms": round(th, 1)}
             if eng is not None:
                 ctx = None if a.no_context else {
-                    "threat_intel": h.raw.get("threat_intel", []),
                     "behavior": behavior_context(em, None, org_domains=[org], registry=reg, department_of=department_of)}
                 t = time.perf_counter()
                 try:

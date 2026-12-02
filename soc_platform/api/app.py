@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
@@ -70,6 +70,9 @@ async def _lifespan(_app: FastAPI):
 
     threads = int(__import__("os").environ.get("SOC_API_THREADS", "40") or 40)
     __import__("anyio").to_thread.current_default_thread_limiter().total_tokens = max(4, threads)  # request threads
+    from soc_platform.core import capabilities
+
+    capabilities.log_problems()              # a missing system library: said at start, then on /health and screens
     if engine_enabled():   # load the trained models in the background; the server answers meanwhile
         __import__("threading").Thread(target=warm_up_engine, name="soc-engine-warmup", daemon=True).start()
     sch = None
@@ -526,8 +529,10 @@ def _iso(value: datetime | None) -> str | None:
 def llm(s: Session, p: Principal | None = None) -> LLMGateway | None:
     """The gateway for this request. ``p``: the person asking (analyst questions, deep analysis, reports) - their
     AI usage limits apply; omitted for scheduled and shared work (platform budgets only)."""
+    from soc_platform.llm.integration import configured
+
     st = get_settings()
-    return LLMGateway(s, st, actor=p) if st.llm_provider != "none" else None
+    return LLMGateway(s, st, actor=p) if configured(s, st) else None
 
 
 def _with_notice(out: Any, gw: LLMGateway | None) -> Any:
@@ -615,7 +620,7 @@ def _err(exc: Exception) -> HTTPException:
 # ----------------------------------------------------------------------------- system
 
 
-_CHAIN_CACHE: dict[str, Any] = {"at": None, "ok": None, "since": None}   # "at" None = never verified this process
+_CHAIN_CACHE: dict[str, Any] = {"at": None, "ok": None, "since": None, "db": None}   # "at" None = never verified
 
 
 def _audit_chain_ok(s: Session) -> bool | None:
@@ -623,6 +628,11 @@ def _audit_chain_ok(s: Session) -> bool | None:
     (a failure there stays reported), only the records added since are re-hashed, at most once a minute per process.
     The full pass on every call grew with the log - which is never pruned - and anyone could trigger it."""
     now = __import__("time").monotonic()
+    # the result and the verified head belong to one database: another one (a test's fresh database) starts over -
+    # its chain checked against the other's head read as broken, a false tampering alarm
+    db = str(s.get_bind().url)
+    if _CHAIN_CACHE["db"] != db:
+        _CHAIN_CACHE.update(at=None, ok=None, since=None, db=db)
     if _CHAIN_CACHE["at"] is not None and now - _CHAIN_CACHE["at"] < 60:
         return _CHAIN_CACHE["ok"]
     log = AuditLog(s)
@@ -634,6 +644,10 @@ def _audit_chain_ok(s: Session) -> bool | None:
         if cp is not None and cp.get("ok") and (since is None or cp["seq"] > since[0]):
             since = (int(cp["seq"]), str(cp["hash"]))
         v = log.verify(since=since)
+        if not v["ok"] and since is not None and since == _CHAIN_CACHE["since"]:
+            # the head this process remembers is gone (the database was restored from a backup): judge the chain
+            # from the stored checkpoint, or in full, before calling it broken - real tampering still fails there
+            v = log.verify(since=(int(cp["seq"]), str(cp["hash"])) if cp is not None and cp.get("ok") else None)
         ok = bool(v["ok"])
         if ok and v.get("head_seq"):
             _CHAIN_CACHE["since"] = (v["head_seq"], v["head"])
@@ -655,9 +669,12 @@ def health(request: Request, authorization: str | None = Header(default=None),
         return {"status": "ok"}
     if not p.can(Perm.READ):
         return {"status": "ok"}
-    return {"status": "ok", "version": __version__, "audit_chain": _audit_chain_ok(s),
+    from soc_platform.core import capabilities
+
+    caps = capabilities.summary()            # a capability that cannot load (a missing system library) degrades
+    return {"status": caps["status"], "version": __version__, "audit_chain": _audit_chain_ok(s),
             "connectors_enabled": len(registry().enabled_names()), "kill_switch": kill_switch_on(s, get_settings()),
-            "scheduler": _scheduler_heartbeat(s)}
+            "scheduler": _scheduler_heartbeat(s), "capabilities": caps}
 
 
 @app.get("/health/live", include_in_schema=False)
@@ -1731,6 +1748,17 @@ def _audit_domain(s: Session, subject_type: str, subject_id: str) -> str | None:
     return "vulnerability" if subject_type in _VM_SUBJECTS else None
 
 
+@app.get("/api/v1/admin/capabilities")
+def platform_capabilities(_: Principal = Depends(need(Perm.READ)), refresh: bool = False) -> dict[str, Any]:
+    """What this server can do: QR decoding, fuzzy hashing, the phishing ML engine, YARA rules - each ok, off by a
+    setting, not installed, or broken (installed but cannot load), with the error, its impact and the fix."""
+    from soc_platform.core import capabilities
+
+    items = capabilities.report(refresh=refresh)
+    return {"host": __import__("socket").gethostname(), "status": "degraded" if capabilities.broken(items) else "ok",
+            "capabilities": items}
+
+
 @app.get("/api/v1/admin/self-check")
 def self_check(_: Principal = Depends(need(Perm.READ_AUDIT, "*")), s: Session = Depends(db_session, scope="function")):
     """The platform proves its own figures agree across every surface and its records are intact (see core.selfcheck)."""
@@ -2097,11 +2125,14 @@ def deep_analysis(cid: str, body: DeepBody | None = None, p: Principal = Depends
 
 @app.get("/api/v1/llm/status")
 def llm_status(_: Principal = Depends(need(Perm.READ)), s: Session = Depends(db_session, scope="function")):
+    from soc_platform.llm.integration import IntegrationStore, configured
+
     st = get_settings()
-    return {"configured": st.llm_provider != "none", "provider": st.llm_provider,
+    on = configured(s, st)
+    return {"configured": on, "provider": IntegrationStore(s, st).status()["provider"],
             "model_pinned": st.llm_model_version, "redaction": st.llm_redact_pii,
-            "budget": LLMGateway(s, st).budget_status() if st.llm_provider != "none" else None,
-            "latency": LLMGateway(s, st).latency_status() if st.llm_provider != "none" else None}
+            "budget": LLMGateway(s, st).budget_status() if on else None,
+            "latency": LLMGateway(s, st).latency_status() if on else None}
 
 
 @app.get("/api/v1/metrics/shadow")
@@ -2131,27 +2162,37 @@ class LlmPolicyBody(BaseModel):
 def llm_policy_get(_: Principal = Depends(need(Perm.READ_AUDIT)), s: Session = Depends(db_session, scope="function")):
     """The AI usage policy in force (budgets, per-user limits, per-feature model), the models that can be chosen,
     its defaults and its history."""
-    from soc_platform.llm.usage_policy import KNOWN_WORKFLOWS, ROLES, TIERS, UsagePolicyStore, defaults
+    from soc_platform.llm.usage_policy import KNOWN_WORKFLOWS, ROLES, TIERS, UsagePolicyStore
 
     st = UsagePolicyStore(s, get_settings())
     pol = st.active()
-    return {"policy": pol, "defaults": defaults(get_settings()), "history": st.history(),
+    return {"policy": pol, "defaults": st.base(), "history": st.history(),
             "workflows": {k: {"default_tier": v[0], "triggered_by": v[1], "description": v[2]}
                           for k, v in KNOWN_WORKFLOWS.items()}, "roles": list(ROLES), "tiers": list(TIERS),
             "models": pol["models"], "default_models": pol["default_models"]}
 
 
+class LlmModelsCheckBody(BaseModel):
+    # the models to check (the screen sends the ones features use: a provider's list can hold hundreds); none = all
+    models: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=50)
+
+
 @app.post("/api/v1/admin/llm/models/check")
-def llm_models_check(p: Principal = Depends(need(Perm.MANAGE_ACCESS)), s: Session = Depends(db_session, scope="function")):
+def llm_models_check(body: LlmModelsCheckBody | None = None, p: Principal = Depends(need(Perm.MANAGE_ACCESS)),
+                     s: Session = Depends(db_session, scope="function")):
     """Send one tiny request to each listed model: which ones the endpoint really serves (a model that is not
     deployed would make every call of a feature fall back to the platform's own text)."""
-    from soc_platform.llm.usage_policy import models
+    from soc_platform.llm.usage_policy import UsagePolicyStore
 
+    listed = UsagePolicyStore(s, get_settings()).active()["models"]
+    if body and body.models:
+        wanted = set(body.models)
+        listed = [m for m in listed if m["name"] in wanted]
     s.commit()                                     # no write lock held while the endpoint answers
     gw = llm(s, p)
-    results = (gw.probe(models(get_settings())) if gw is not None else
-               [{"model": m["name"], "ok": False, "detail": "no model provider is configured (SOC_LLM_PROVIDER)"}
-                for m in models(get_settings())])
+    results = (gw.probe(listed) if gw is not None else
+               [{"model": m["name"], "ok": False, "detail": "no model provider is configured (AI integration)"}
+                for m in listed])
     AuditLog(s).append(actor_type="human", actor_id=p.id, event_type="llm.models_checked", subject_type="llm_policy",
                        subject_id="models", payload={"results": [{k: r.get(k) for k in ("model", "ok")} for r in results]})
     return {"results": results}
@@ -2184,6 +2225,167 @@ def llm_usage(days: int = Query(30, ge=1, le=366), _: Principal = Depends(need(P
 @app.get("/api/v1/llm/budget")
 def llm_budget(_: Principal = Depends(need(Perm.READ)), s: Session = Depends(db_session, scope="function")):
     return LLMGateway(s, get_settings()).budget_status()
+
+
+# ----------------------------------------------------------------------------- AI integration (provider, models)
+
+
+class LlmIntegrationBody(BaseModel):
+    provider: str = Field(max_length=32)
+    endpoint: str | None = Field(default=None, max_length=512)
+    # write-only: a value replaces the stored credential, null clears it, a missing name leaves it as it is
+    secrets: dict[str, str | None] = Field(default_factory=dict, max_length=4)
+    expires_at: datetime | None = None
+    note: str = Field(default="", max_length=2000)
+
+
+class LlmModelBody(BaseModel):
+    name: str = Field(max_length=128)
+
+
+class LlmLineBody(BaseModel):
+    line: str = Field(max_length=128)
+    model: str | None = Field(default=None, max_length=128)
+
+
+@app.get("/api/v1/admin/llm/integration")
+def llm_integration_get(_: Principal = Depends(need(Perm.READ_AUDIT)), s: Session = Depends(db_session, scope="function")):
+    """The provider in force and whether each of its credentials is set - never a credential's value."""
+    import importlib.util
+    import os
+
+    from soc_platform.llm.integration import PROVIDERS, SECRET_LABELS, IntegrationStore
+
+    st = get_settings()
+    store = IntegrationStore(s, st)
+    mod = os.environ.get("SOC_LLM_GATEWAY_SDK", "").strip()
+    try:
+        sdk_found = bool(mod) and importlib.util.find_spec(mod) is not None
+    except (ImportError, ValueError):
+        sdk_found = False
+    return {**store.status(), "history": store.history(),
+            "providers": {k: {"label": v["label"], "endpoint": v["endpoint"],
+                              "default_endpoint": v.get("default_endpoint"),
+                              "secrets": [{"name": n, "label": SECRET_LABELS.get(n, n)} for n in v["secrets"]]}
+                          for k, v in PROVIDERS.items()},
+            "approved_endpoints": list(st.llm_approved_endpoints),
+            "gateway_sdk": {"configured": bool(mod), "installed": sdk_found}}
+
+
+@app.put("/api/v1/admin/llm/integration")
+def llm_integration_set(body: LlmIntegrationBody, p: Principal = Depends(need(Perm.MANAGE_ACCESS)),
+                        s: Session = Depends(db_session, scope="function")):
+    """Choose the model provider and enter its credentials (administrators; audited without the values; in force
+    for the next model call)."""
+    from soc_platform.llm.catalogue import refresh
+    from soc_platform.llm.integration import IntegrationStore
+
+    try:
+        IntegrationStore(s, get_settings()).save(provider=body.provider, endpoint=body.endpoint, secrets=body.secrets,
+                                                 expires_at=body.expires_at, by=p, note=body.note)
+    except Exception as exc:
+        raise _err(exc) from exc
+    s.commit()                     # saved whatever the provider answers next; no write lock held while it answers
+    # read the new provider's models at once: until then features would ask it for the built-in default names
+    try:
+        listed = refresh(s, get_settings(), gateway=llm(s, p)).get("listed")
+    except Exception as exc:  # noqa: BLE001 - the choice is saved; Test connection names what is wrong
+        import logging
+
+        logging.getLogger(__name__).warning("model list not read after the provider changed: %s", type(exc).__name__)
+        listed = None
+    return {**IntegrationStore(s, get_settings()).status(), "models_listed": listed}
+
+
+@app.post("/api/v1/admin/llm/integration/test")
+def llm_integration_test(p: Principal = Depends(need(Perm.MANAGE_ACCESS)),
+                         s: Session = Depends(db_session, scope="function")):
+    """Every step the provider must pass (SDK, credentials, model list, a checked answer, token counts)."""
+    from soc_platform.llm.integration import connection_check
+
+    s.commit()                                     # no write lock held while the provider answers
+    out = connection_check(s, get_settings(), p)
+    AuditLog(s).append(actor_type="human", actor_id=p.id, event_type="llm.integration_tested",
+                       subject_type="llm_integration", subject_id="test",
+                       payload={"ok": out["ok"], "steps": [{k: x[k] for k in ("step", "ok")} for x in out["steps"]]})
+    return out
+
+
+@app.get("/api/v1/admin/llm/catalogue")
+def llm_catalogue_get(_: Principal = Depends(need(Perm.READ_AUDIT)), s: Session = Depends(db_session, scope="function")):
+    """The models the provider offers, each model line in use (chosen, in use, newer versions) and every change."""
+    from soc_platform.llm.catalogue import view
+
+    return view(s, get_settings())
+
+
+@app.post("/api/v1/admin/llm/catalogue/refresh")
+def llm_catalogue_refresh(p: Principal = Depends(need(Perm.MANAGE_ACCESS)),
+                          s: Session = Depends(db_session, scope="function")):
+    """Read the provider's model list now and move each followed line to its newest checked version."""
+    from soc_platform.llm.catalogue import refresh, view
+
+    s.commit()
+    out = refresh(s, get_settings(), gateway=llm(s, p))
+    AuditLog(s).append(actor_type="human", actor_id=p.id, event_type="llm.catalogue_refreshed",
+                       subject_type="llm_catalogue", subject_id="refresh",
+                       payload={k: out.get(k) for k in ("listed", "adopted", "awaiting_approval", "failed_checks")})
+    return {"result": out, "catalogue": view(s, get_settings())}
+
+
+@app.post("/api/v1/admin/llm/catalogue/models")
+def llm_catalogue_add(body: LlmModelBody, p: Principal = Depends(need(Perm.MANAGE_ACCESS)),
+                      s: Session = Depends(db_session, scope="function")):
+    """Add a model name the provider offers (for providers that publish no list)."""
+    from soc_platform.llm.catalogue import add_model, view
+
+    try:
+        add_model(s, get_settings(), body.name, p)
+    except Exception as exc:
+        raise _err(exc) from exc
+    return view(s, get_settings())
+
+
+@app.post("/api/v1/admin/llm/lines/approve")
+def llm_line_approve(body: LlmLineBody, p: Principal = Depends(need(Perm.MANAGE_ACCESS)),
+                     s: Session = Depends(db_session, scope="function")):
+    """Move a model line to a newer generation: checked first, refused with the reason when the check fails."""
+    from soc_platform.llm.catalogue import approve, view
+
+    if not body.model:
+        raise HTTPException(400, "name the model to move to")
+    s.commit()
+    try:
+        approve(s, get_settings(), body.line, body.model, p, gateway=llm(s, p))
+    except Exception as exc:
+        raise _err(exc) from exc
+    return view(s, get_settings())
+
+
+@app.post("/api/v1/admin/llm/lines/rollback")
+def llm_line_rollback(body: LlmLineBody, p: Principal = Depends(need(Perm.MANAGE_ACCESS)),
+                      s: Session = Depends(db_session, scope="function")):
+    """Return a model line to the version before its last change; the rolled-back version is never adopted again."""
+    from soc_platform.llm.catalogue import rollback, view
+
+    try:
+        rollback(s, get_settings(), body.line, p)
+    except Exception as exc:
+        raise _err(exc) from exc
+    return view(s, get_settings())
+
+
+@app.post("/api/v1/admin/llm/models/unblock")
+def llm_model_unblock(body: LlmModelBody, p: Principal = Depends(need(Perm.MANAGE_ACCESS)),
+                      s: Session = Depends(db_session, scope="function")):
+    """Let a rolled-back model version be adopted again."""
+    from soc_platform.llm.catalogue import unblock, view
+
+    try:
+        unblock(s, get_settings(), body.name, p)
+    except Exception as exc:
+        raise _err(exc) from exc
+    return view(s, get_settings())
 
 
 # ----------------------------------------------------------------------------- phishing
@@ -2814,6 +3016,16 @@ def dash_overview(days: int = Query(14, ge=1, le=90), p: Principal = Depends(nee
     return overview(s, p.domains, days=days)
 
 
+@app.get("/api/v1/dashboard/urgent")
+def dash_urgent(limit: int = Query(3, ge=0, le=50), p: Principal = Depends(need(Perm.READ)),
+                s: Session = Depends(db_session, scope="function")):
+    """Needs immediate attention (top of the Overview and the executive view): recent critical cases, and high ones with
+    an urgency signal, that nobody has taken - with why each one is urgent now (api/urgent.py; rules, never the model)."""
+    from soc_platform.api.urgent import urgent
+
+    return urgent(s, p.domains, limit=limit)
+
+
 @app.get("/api/v1/dashboard/connectors")
 def dash_connectors(_: Principal = Depends(need(Perm.READ)), s: Session = Depends(db_session, scope="function")):
     from soc_platform.api.dashboards import connector_freshness
@@ -2826,6 +3038,291 @@ def dash_attack(_: Principal = Depends(need(Perm.READ)), s: Session = Depends(db
     from soc_platform.intelligence.attack_coverage import coverage
 
     return coverage(s, registry().enabled_names())
+
+
+# ----------------------------------------------------------------------------- Dome Score (posture)
+class DomeWeightsBody(BaseModel):
+    weights: dict[str, int] = Field(max_length=32)
+    note: str = Field(default="", max_length=2000)
+
+
+class DomePreviewBody(BaseModel):
+    weights: dict[str, int] = Field(max_length=32)
+
+
+@app.get("/api/v1/dome-score")
+def dome_score_get(_: Principal = Depends(need(Perm.READ, "*")), s: Session = Depends(db_session, scope="function")):
+    """The organisation's posture (0-100): eight pillars computed from the records, combined by the weights in force.
+    Spans every domain, so it needs all-domain access."""
+    from soc_platform.intelligence.dome_score import dome_score
+
+    return dome_score(s, registry())
+
+
+@app.post("/api/v1/dome-score/preview")
+def dome_score_preview(body: DomePreviewBody, _: Principal = Depends(need(Perm.READ, "*")),
+                       s: Session = Depends(db_session, scope="function")):
+    """What the score would be with other weights. Nothing is saved."""
+    from soc_platform.intelligence.dome_score import dome_score
+
+    try:
+        return dome_score(s, registry(), body.weights)
+    except Exception as exc:
+        raise _err(exc) from exc
+
+
+@app.put("/api/v1/dome-score/weights")
+def dome_score_set(body: DomeWeightsBody, p: Principal = Depends(need(Perm.APPROVE_POLICY, "*")),
+                   s: Session = Depends(db_session, scope="function")):
+    """Fix the weights by hand (a lead): the first baseline in manual mode. Once fixed they are locked (409) - a
+    re-baseline changes them."""
+    from soc_platform.intelligence.dome_baseline import BaselineStore, facts
+    from soc_platform.intelligence.dome_score import dome_score
+
+    try:
+        BaselineStore(s).fix_initial(p, mode="manual", weights=body.weights, profile={}, note=body.note,
+                                     f=facts(s, registry()))
+    except Exception as exc:
+        raise _dome_err(exc) from exc
+    return dome_score(s, registry())
+
+
+# --- the baseline: rules calculate, the AI analyses and challenges, people decide (intelligence/dome_baseline.py)
+class DomeProfileBody(BaseModel):
+    description: str = Field(default="", max_length=2000)
+
+
+class DomeSuggestBody(BaseModel):
+    profile: dict[str, Any] = Field(default_factory=dict, max_length=16)
+
+
+class DomeWeighedBody(BaseModel):
+    mode: str = Field(max_length=16)
+    weights: dict[str, int] = Field(max_length=32)
+    profile: dict[str, Any] = Field(default_factory=dict, max_length=16)
+
+
+class DomeAskBody(DomeWeighedBody):
+    question: str = Field(min_length=1, max_length=1000)
+
+
+class DomeFixBody(DomeWeighedBody):
+    note: str = Field(default="", max_length=2000)
+    review_id: str | None = Field(default=None, max_length=32)
+
+
+class DomeDecideBody(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+def _dome_err(exc: Exception) -> HTTPException:
+    from soc_platform.intelligence.dome_baseline import BaselineConflict
+
+    return HTTPException(409, str(exc)) if isinstance(exc, BaselineConflict) else _err(exc)
+
+
+def _dome_inputs(s: Session, body: DomeWeighedBody) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Checked profile, the facts and the formula's suggestion for these weights (ValueError when invalid)."""
+    from soc_platform.intelligence.dome_baseline import MODES, clean_profile, facts, suggest, validate
+
+    if body.mode not in MODES:
+        raise ValueError(f"mode: one of {', '.join(MODES)}")
+    problems = validate(body.weights)
+    if problems:
+        raise ValueError("; ".join(problems))
+    prof = clean_profile(body.profile)
+    f = facts(s, registry())
+    return prof, f, suggest(f, prof)
+
+
+@app.get("/api/v1/dome-score/baseline")
+def dome_baseline_get(_: Principal = Depends(need(Perm.READ, "*")), s: Session = Depends(db_session, scope="function")):
+    """The baseline in force (or none yet), every version, the re-baseline waiting for a decision and the setup
+    questions."""
+    from soc_platform.intelligence.dome_baseline import MAX_WEIGHT, MIN_WEIGHT, MODES, PROFILE, TOTAL, BaselineStore
+
+    st = BaselineStore(s)
+    return {"baseline": st.current(), "versions": st.versions(), "proposal": st.open_proposal(),
+            "proposals": st.proposals(), "modes": list(MODES),
+            "limits": {"min": MIN_WEIGHT, "max": MAX_WEIGHT, "total": TOTAL},
+            "questions": {k: {"question": q, "choices": list(c), "multi": m} for k, (q, c, m) in PROFILE.items()}}
+
+
+@app.post("/api/v1/dome-score/profile/draft")
+def dome_profile_draft(body: DomeProfileBody, p: Principal = Depends(need(Perm.APPROVE_POLICY, "*")),
+                       s: Session = Depends(db_session, scope="function")):
+    """Setup answers drafted for the lead to confirm (by the model from the lead's words, else from the estate).
+    Nothing is saved and nothing counts until the lead confirms the answers."""
+    from soc_platform.intelligence.dome_baseline import draft_profile, facts
+
+    f = facts(s, registry())
+    s.commit()                                     # no write lock held while the model writes
+    gw = llm(s, p)
+    return _with_notice(draft_profile(gw, body.description, f), gw)
+
+
+@app.post("/api/v1/dome-score/suggest")
+def dome_suggest(body: DomeSuggestBody, _: Principal = Depends(need(Perm.READ, "*")),
+                 s: Session = Depends(db_session, scope="function")):
+    """The formula's weights for the confirmed setup answers, with every reason and the facts it read. Saves nothing;
+    no model."""
+    from soc_platform.intelligence.dome_baseline import clean_profile, facts, suggest
+
+    try:
+        prof = clean_profile(body.profile)
+    except Exception as exc:
+        raise _err(exc) from exc
+    f = facts(s, registry())
+    return {**suggest(f, prof), "facts": f["evidence"], "profile": prof}
+
+
+@app.post("/api/v1/dome-score/review")
+def dome_review(body: DomeWeighedBody, p: Principal = Depends(need(Perm.APPROVE_POLICY, "*")),
+                s: Session = Depends(db_session, scope="function")):
+    """The analysis of a set of weights: the AI's review (cited, no figure of its own, never a value) and the code's
+    own checks. Changes no weight."""
+    from soc_platform.intelligence.dome_baseline import BaselineStore, review
+
+    try:
+        _, f, sug = _dome_inputs(s, body)
+    except Exception as exc:
+        raise _err(exc) from exc
+    s.commit()                                     # no write lock held while the model writes
+    gw = llm(s, p)
+    out = review(gw, body.weights, f, sug, body.mode)
+    out["id"] = BaselineStore(s).record_analysis("review", p, out, weights=body.weights)
+    return _with_notice(out, gw)
+
+
+@app.post("/api/v1/dome-score/ask")
+def dome_ask(body: DomeAskBody, p: Principal = Depends(need(Perm.APPROVE_POLICY, "*")),
+             s: Session = Depends(db_session, scope="function")):
+    """A lead's question about the weights, answered only from the evidence."""
+    from soc_platform.intelligence.dome_baseline import BaselineStore, answer
+
+    try:
+        _, f, sug = _dome_inputs(s, body)
+    except Exception as exc:
+        raise _err(exc) from exc
+    s.commit()                                     # no write lock held while the model writes
+    gw = llm(s, p)
+    out = answer(gw, body.question, body.weights, f, sug, body.mode)
+    out["id"] = BaselineStore(s).record_analysis("qa", p, out, weights=body.weights, question=body.question)
+    return _with_notice(out, gw)
+
+
+@app.post("/api/v1/dome-score/baseline")
+def dome_baseline_fix(body: DomeFixBody, p: Principal = Depends(need(Perm.APPROVE_POLICY, "*")),
+                      s: Session = Depends(db_session, scope="function")):
+    """Fix the first baseline (one lead): the weights are then locked. Autonomous mode records the formula's
+    suggestion (recomputed here, never taken from the request) and every change the lead made to it."""
+    from soc_platform.intelligence.dome_baseline import BaselineStore, facts
+    from soc_platform.intelligence.dome_score import dome_score
+
+    try:
+        base = BaselineStore(s).fix_initial(p, mode=body.mode, weights=body.weights, profile=body.profile,
+                                            note=body.note, f=facts(s, registry()), analysis_id=body.review_id)
+    except Exception as exc:
+        raise _dome_err(exc) from exc
+    return {"baseline": base, "score": dome_score(s, registry())}
+
+
+@app.post("/api/v1/dome-score/rebaseline")
+def dome_rebaseline_propose(body: DomeFixBody, p: Principal = Depends(need(Perm.APPROVE_POLICY, "*")),
+                            s: Session = Depends(db_session, scope="function")):
+    """Propose a re-baseline (a reason is required); a different lead decides. Comes with the impact analysis."""
+    from soc_platform.intelligence.dome_baseline import BaselineConflict, BaselineStore, impact
+
+    st = BaselineStore(s)
+    gw = None
+    try:
+        prof, f, _ = _dome_inputs(s, body)
+        cur = st.current()
+        if cur is None:
+            raise BaselineConflict("the weights are not fixed yet - fix the first baseline instead")
+        if st.open_proposal() is not None:
+            raise BaselineConflict("a re-baseline is already waiting for a decision")
+        if not body.note.strip():
+            raise ValueError("a re-baseline needs a reason")
+        if cur["weights"] == body.weights:
+            raise ValueError("these are the weights already in force")
+        s.commit()                                 # no write lock held while the model writes
+        gw = llm(s, p)
+        imp = impact(gw, s, cur["weights"], body.weights, f)
+        out = st.propose(p, mode=body.mode, weights=body.weights, profile=prof, note=body.note, f=f, impact=imp)
+    except Exception as exc:
+        raise _dome_err(exc) from exc
+    return _with_notice(out, gw)
+
+
+@app.post("/api/v1/dome-score/rebaseline/{pid}/approve")
+def dome_rebaseline_approve(pid: str, body: DomeDecideBody | None = None,
+                            p: Principal = Depends(need(Perm.APPROVE_POLICY, "*")),
+                            s: Session = Depends(db_session, scope="function")):
+    """A second lead approves: a new baseline version is in force; past scores stay archived as reported."""
+    from soc_platform.intelligence.dome_baseline import BaselineStore
+
+    try:
+        return BaselineStore(s).decide(p, pid, approve=True, note=body.note if body else "")
+    except Exception as exc:
+        raise _dome_err(exc) from exc
+
+
+@app.post("/api/v1/dome-score/rebaseline/{pid}/reject")
+def dome_rebaseline_reject(pid: str, body: DomeDecideBody | None = None,
+                           p: Principal = Depends(need(Perm.APPROVE_POLICY, "*")),
+                           s: Session = Depends(db_session, scope="function")):
+    """Any lead, the proposer included, may reject (withdraw) a re-baseline."""
+    from soc_platform.intelligence.dome_baseline import BaselineStore
+
+    try:
+        return BaselineStore(s).decide(p, pid, approve=False, note=body.note if body else "")
+    except Exception as exc:
+        raise _dome_err(exc) from exc
+
+
+@app.get("/api/v1/executive")
+def executive_get(days: int = Query(30), tz_offset_minutes: int = Query(0),
+                  _: Principal = Depends(need(Perm.VIEW_EXECUTIVE, "*")), s: Session = Depends(db_session, scope="function")):
+    """The executive view: posture, headline figures against the period before, the agenda by due date (in the
+    viewer's day: ``tz_offset_minutes`` east of UTC) and every section - all computed from the records. The CISO's screen only (``view_executive``)."""
+    from soc_platform.api.executive import view
+
+    try:
+        return view(s, registry(), _services(s)["vulnerability"], days=days, tz_offset_minutes=tz_offset_minutes)
+    except Exception as exc:
+        raise _err(exc) from exc
+
+
+@app.post("/api/v1/executive/brief")
+def executive_brief(days: int = Query(30), tz_offset_minutes: int = Query(0),
+                    p: Principal = Depends(need(Perm.VIEW_EXECUTIVE, "*")), s: Session = Depends(db_session, scope="function")):
+    """A short written brief over the executive view's figures. The model only narrates figures it is handed and
+    cites them; without a model (or over a limit) the platform writes it from the same figures."""
+    from soc_platform.api.executive import deterministic_brief, evidence, view
+
+    try:
+        v = view(s, registry(), _services(s)["vulnerability"], days=days, tz_offset_minutes=tz_offset_minutes)
+    except Exception as exc:
+        raise _err(exc) from exc
+    ev = evidence(v)
+    s.commit()                                     # no write lock held while the model writes
+    gw = llm(s, p)
+    question = (f"Write a brief for the CISO on the last {days} days: overall posture, what improved or worsened "
+                "against the previous period, and what needs a decision first. Use only the figures given.")
+    out = gw.grounded("executive.brief", question, ev) if gw is not None else None
+    if out is None or out.get("source") != "llm":      # no model, over a limit, or nothing survived the evidence check
+        out = deterministic_brief(v, ev)
+    return _with_notice({**out, "evidence": ev, "period_days": days}, gw)
+
+
+@app.get("/api/v1/dome-score/history")
+def dome_score_history(_: Principal = Depends(need(Perm.READ, "*")), s: Session = Depends(db_session, scope="function")):
+    from soc_platform.intelligence.dome_baseline import history
+    from soc_platform.intelligence.dome_score import DEFAULT_WEIGHTS, WeightStore
+
+    # versions: every change of weights; trend: the score recalculated under today's weights; archive: as reported
+    return {"versions": WeightStore(s).history(), "default_weights": dict(DEFAULT_WEIGHTS), **history(s)}
 
 
 @app.get("/api/v1/dashboard/shadow-it")

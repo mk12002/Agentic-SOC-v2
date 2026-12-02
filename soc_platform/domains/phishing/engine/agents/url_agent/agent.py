@@ -168,37 +168,6 @@ def _request_timeout() -> float:
     return max(1.0, float(settings.external_lookup_timeout_seconds))
 
 
-def _virustotal_score(url: str) -> tuple[float, list[str]]:
-    if not settings.enable_virustotal_url_lookup:
-        return 0.0, []
-    if not settings.virustotal_api_key:
-        return 0.0, ["virustotal_not_configured"]
-
-    api_url = "https://www.virustotal.com/api/v3/urls"
-    headers = {"x-apikey": settings.virustotal_api_key}
-
-    try:
-        with httpx.Client(timeout=_request_timeout()) as client:
-            submit = client.post(api_url, headers=headers, data={"url": url})
-            submit.raise_for_status()
-            analysis_id = submit.json().get("data", {}).get("id")
-            if not analysis_id:
-                return 0.0, []
-
-            report = client.get(f"https://www.virustotal.com/api/v3/analyses/{analysis_id}", headers=headers)
-            report.raise_for_status()
-            stats = report.json().get("data", {}).get("attributes", {}).get("stats", {})
-            malicious = float(stats.get("malicious", 0))
-            suspicious = float(stats.get("suspicious", 0))
-            total = max(1.0, sum(float(v) for v in stats.values()))
-            score = min(1.0, (malicious + (0.5 * suspicious)) / total)
-            if score <= 0.0:
-                return 0.0, []
-            return round(score, 4), [f"virustotal_malicious={int(malicious)}", f"virustotal_suspicious={int(suspicious)}"]
-    except Exception:
-        return 0.0, ["virustotal_unavailable"]
-
-
 def _google_safe_browsing_score(url: str) -> tuple[float, list[str]]:
     if not settings.enable_google_safe_browsing_lookup:
         return 0.0, []
@@ -284,50 +253,12 @@ def _openphish_score(url: str) -> tuple[float, list[str]]:
         return 0.0, ["openphish_unavailable"]
 
 
-def _urlhaus_score(url: str) -> tuple[float, list[str]]:
-    if not settings.enable_urlhaus_lookup:
-        return 0.0, []
-
-    api_url = (settings.urlhaus_api_url or "").strip()
-    if not api_url:
-        return 0.0, ["urlhaus_not_configured"]
-
-    try:
-        with httpx.Client(timeout=_request_timeout()) as client:
-            response = client.post(api_url, data={"url": url})
-            response.raise_for_status()
-            payload = response.json()
-
-        status = str(payload.get("query_status", "")).lower()
-        if status != "ok":
-            return 0.0, []
-
-        url_status = str(payload.get("url_status", "unknown")).lower()
-        tags = payload.get("tags") or []
-        threat = str(payload.get("threat", "")).lower()
-        score = 0.92 if url_status == "online" else 0.82
-        indicators = [f"urlhaus_status={url_status}"]
-        if threat:
-            indicators.append(f"urlhaus_threat={threat}")
-        if isinstance(tags, list) and tags:
-            indicators.append(f"urlhaus_tag={str(tags[0]).lower()}")
-        return _clamp(score), indicators
-    except httpx.HTTPStatusError as e:
-        if e.response.status_code in {401, 403}:
-            return 0.0, ["urlhaus_unauthorized"]
-        return 0.0, ["urlhaus_unavailable"]
-    except Exception:
-        return 0.0, ["urlhaus_unavailable"]
-
-
 def _external_score(url: str) -> tuple[float, list[str]]:
     provider_scores: list[float] = []
     indicators: list[str] = []
     for lookup in (
         _google_safe_browsing_score,
         _openphish_score,
-        _urlhaus_score,
-        _virustotal_score,
     ):
         score, provider_indicators = lookup(url)
         if score > 0.0:
@@ -344,8 +275,6 @@ def _any_external_lookup_enabled() -> bool:
         (
             settings.enable_google_safe_browsing_lookup,
             settings.enable_openphish_lookup,
-            settings.enable_urlhaus_lookup,
-            settings.enable_virustotal_url_lookup,
         )
     )
 

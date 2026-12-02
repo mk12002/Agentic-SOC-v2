@@ -202,12 +202,16 @@ def _levers(ordered: list[dict[str, Any]], measured: dict[str, Any], W: dict[str
 
 def snapshot(session: Session) -> dict[str, Any]:
     """Store today's score (one row per day; a second run the same day replaces it)."""
+    from soc_platform.intelligence.dome_baseline import BaselineStore
+    from soc_platform.intelligence.dome_baseline import slim as slim_doc
+
     doc = posture(session)
     day = utcnow().strftime("%Y-%m-%d")
     row = session.get(PostureSnapshot, day)
-    slim = {"formula_version": doc["formula_version"], "weights_version": doc["weights_version"],
-            "weights": doc["weights"],
-            "domains": {d["id"]: d["score"] for d in doc["domains"]}, "coverage_percent": doc["coverage_percent"]}
+    # the domain scores, penalty counts and baseline in force: the trend can be recalculated under a later baseline
+    # while this row stays as reported (the archive)
+    base = BaselineStore(session).current_row()
+    slim = slim_doc(doc, base.version if base else None)
     if row is None:
         session.add(PostureSnapshot(day=day, score=doc["score"], document=slim))
     else:

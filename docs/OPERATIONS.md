@@ -84,6 +84,26 @@ model runs in NAM's environment or an Indian cloud region, or is off (CLAUDE.md 
 | `SOC_LLM_SERVER_FALLBACK` | `1` | `anthropic` only: `0` if the gateway does not pass the Claude API's beta refusal fallback through |
 | `SSL_CERT_FILE` | empty | CA bundle for every outbound TLS connection (connectors to internal consoles too) |
 
+**Choosing the provider in the console** (*AI usage -> AI integration*, administrators, step-up MFA): Off, the
+organisation's in-house LLM gateway through its SDK with a service account, OpenRouter, an OpenAI-compatible endpoint,
+Anthropic or Azure AI Foundry. Once saved, the console's choice wins over `SOC_LLM_PROVIDER`. Credentials are sealed
+with `SOC_DATA_KEY`, never shown again, stored per provider, and audited by name only; endpoints come only from
+`SOC_LLM_APPROVED_ENDPOINTS`. An optional expiry date gives a finding three days before. *Test connection* checks
+every step (SDK, credentials, model list, an answer that passes the evidence check, token usage) and names the fix. A
+refused credential is logged `auth_error` and raises a high finding that clears after a successful test.
+
+| Setting | Meaning |
+|---|---|
+| `SOC_LLM_GATEWAY_SDK` | the Python module of the in-house gateway's SDK (it exposes `Session`); never written in the repo |
+| `SOC_LLM_GATEWAY_SESSION_ARGS` / `_CHAT_ARGS` / `_SYSTEM_ARG` / `_MAX_TOKENS_ARG` / `_MODELS_CALL` | how the SDK is called (JSON / names) |
+| `SOC_LLM_GATEWAY_AUTH_TOKEN` / `_SESSION_TOKEN` (`_FILE`) | the service account, when it is set from the vault rather than the console |
+
+**Model versions** (*AI usage -> Model versions*): no version is hard-coded. A chosen model follows its line; the
+`llm_catalogue` job reads the provider's models every 6 hours and moves a line to a newer version in the same
+generation once it passes the platform's check (grounded JSON, valid citations, no invented figure); a new
+generation waits for an administrator's *Approve*; *Roll back* returns a line and blocks the version. A feature can be
+pinned (*newest* off) and automatic upgrades switched off in the AI usage policy.
+
 Check: `GET /api/v1/llm/status`; live test: `SOC_LIVE_LLM=1 pytest soc_platform/tests/test_live_llm.py` (costs
 tokens). Prompts (redacted) and responses are kept for `SOC_LLM_LOG_RETENTION_DAYS`.
 
@@ -102,6 +122,8 @@ tokens). Prompts (redacted) and responses are kept for `SOC_LLM_LOG_RETENTION_DA
 | retention | 24 h | prune raw payloads / emails / prompts / access log / old telemetry events per policy |
 | self_check | 1 h | platform consistency checks (see below) |
 | notify | 1 min | send new findings at or above the threshold to the configured Teams / Slack / webhook channels; retry failures |
+| posture_snapshot | 6 h | the executive view's headline figures for the day (one row per day in `executive_snapshots`, with the Dome Score's domain scores and penalty counts so its trend can be restated after a re-baseline) |
+| llm_catalogue | 6 h | read the model provider's models; move each followed model line to its newest checked version in the same generation; raise findings for a new generation awaiting approval, a failed check, a model being retired, AI credentials expiring or expired |
 | actions | 1 min | run approved actions still waiting (e.g. approved by policy inside a job item, or left by a stopped process); mark any action stuck in `executing` longer than `SOC_ACTION_STUCK_SECONDS` (900) as `unverified` with a high finding - never re-run it |
 
 When several jobs are due at once (first start) they run in this order: inventory first, so the hosts that later
@@ -124,6 +146,24 @@ without the model, commit, and only then ask the model for the written explanati
 (`SOC_LLM_CONCURRENCY`). A case is usable seconds earlier; its page says "the written explanation is being prepared"
 until the model's text arrives. If a run stops between the two steps, the next run finishes the explanations
 (cases created in the last 7 days).
+
+## Executive view, Needs immediate attention, Dome Score baseline
+
+* **Executive view** (`#/executive`, `GET /api/v1/executive?days=7|30|90&tz_offset_minutes=`): the CISO's screen only
+  (role `ciso`, Entra app role `SOC.CISO`; it reads every screen and changes nothing). Headline figures against the
+  period before, the agenda by real due date in the viewer's day (response targets: critical 4 h, high 1 day, medium
+  3 days; approvals per case; tuning rules ending; tools not delivering; AI credentials expiring), and the detail
+  sections. In the NAM scope the vulnerability, phishing and third-party sections are not shown. *Write a brief*
+  (`POST /api/v1/executive/brief`) narrates only these figures; without a model the platform writes it.
+* **Needs immediate attention** (`GET /api/v1/dashboard/urgent`): open incident, phishing and DLP cases from the last
+  `SOC_URGENT_WINDOW_HOURS` (24; 1-168) with no owner that are critical, or high with an urgency signal on the person or
+  host; attack findings. Fixed rules, never the model. Gauges `soc_urgent_waiting`, `soc_urgent_oldest_wait_minutes`;
+  alert `SocUrgentUnattended` (an item waiting over an hour).
+* **Dome Score baseline** (`#/dome-score`, `/api/v1/dome-score/*`): one lead (all domains, step-up MFA) fixes the
+  first baseline - manual, or the published formula's suggestion from the setup answers the lead confirms - weights
+  5-40 adding to 100; the weights are then locked. A re-baseline needs a reason and a different lead; it is the same
+  proposal as *Weights* on the Dome Score screen (`/api/v1/posture/weights`), and every approval is a new baseline
+  version. The trend is recalculated under the weights in force; the archive keeps each day as reported.
 
 ## Notifications
 
@@ -346,14 +386,18 @@ platform. The monthly board pack and the CISO weekly brief include the scorecard
 
 * `/health` - anonymous callers get `{"status": "ok"}` only. Signed in (any role with read, or an auditor
   key): version, audit-chain state, kill switch, scheduler state (`running` / `stuck` / `stale` / `never`, number of
-  live schedulers). The audit chain is fully re-hashed by the hourly self-check, which stores where it reached;
+  live schedulers), and `capabilities` (`ok`, or `degraded` with the names of what cannot run - the top-level
+  `status` then reads `degraded`; `/health/ready` is unaffected). The audit chain is fully re-hashed by the hourly self-check, which stores where it reached;
   `/health` re-hashes only the records added since, at most once a minute (the full pass on every call grew with
-  the log and anyone could trigger it). A failed full pass stays reported until a later one succeeds.
+  the log and anyone could trigger it). A failed full pass stays reported until a later one succeeds. The last verified head is kept per database, and after
+  a restore from backup the chain is re-verified from the checkpoint (or in full) before anything is reported broken.
 * `/health/live` (liveness: the process answers, no database) and `/health/ready` (readiness: the database answers,
   503 + Retry-After otherwise) - for load balancers and orchestrator probes.
 * `/metrics` - Prometheus: open cases, actions by status, insights, unresolved entities, per-stream sync age,
   kill switch, scheduler heartbeat age (`soc_scheduler_heartbeat_age_seconds`), audit chain
-  (`soc_audit_chain_ok`), failing jobs (`soc_job_failing{job_name}`), break-glass uses in 24 h. Scrape with an
+  (`soc_audit_chain_ok`), failing jobs (`soc_job_failing{job_name}`), break-glass uses in 24 h,
+  `soc_capability_ok{capability}` (1 working, 0 broken, -1 off or not installed), `soc_urgent_waiting` and
+  `soc_urgent_oldest_wait_minutes` (serious cases nobody has taken). Scrape with an
   **all-domain auditor service-account key**, as `X-API-Key` or as `Authorization: Bearer sk_soc_...` (what a
   ServiceMonitor can send). It carries every domain's counts, so a domain-scoped key gets 403.
 * Kubernetes with the Prometheus Operator: `kubectl apply -k deploy/kubernetes/monitoring` adds the ServiceMonitor
@@ -362,12 +406,17 @@ platform. The monthly board pack and the CISO weekly brief include the scorecard
   pipeline's write-once retention (SIEM / Log Analytics): someone able to rewrite the whole audit table and every
   hash still cannot match heads already shipped. Verify with `python -m soc_platform audit verify --anchor SEQ:HASH`.
 * Integrations screen - connector state (healthy / stale / error / misconfigured), freshness per stream against
-  its expected cadence, reconciliation, job runs.
+  its expected cadence, reconciliation, job runs, and - when a capability is broken - the **Platform capabilities**
+  card (`GET /api/v1/admin/capabilities`): QR decoding, fuzzy hashing, the phishing ML engine and its models, YARA,
+  each `ok`, `off`, `not_installed` or `broken` with the error, what is lost and the fix (also a red pill in the top
+  bar, a `capability.broken` log line at start-up, a warning in `config check` and a high finding per host).
 * Overview - enrichment latency (median/p95 per domain and per tool) and verdict-quality drift.
 
 Alert on (deploy/kubernetes/monitoring/alerts.yaml has these rules): an API replica down, scheduler heartbeat
 older than 10 minutes, `soc_audit_chain_ok == 0`, any break-glass use, `soc_kill_switch == 1` for 30 minutes, a job
-failing for 30 minutes, any action `unverified`, `soc_connector_last_success_age_seconds` above 6 hours; also audit
+failing for 30 minutes, any action `unverified`, `soc_connector_last_success_age_seconds` above 6 hours,
+`soc_capability_ok == 0` for 10 minutes (`SocCapabilityBroken`), `soc_urgent_oldest_wait_minutes` above 60
+(`SocUrgentUnattended`); also audit
 events `*.processing_failed` with `final: true` (an item left to an analyst after its retries).
 
 ## Access management

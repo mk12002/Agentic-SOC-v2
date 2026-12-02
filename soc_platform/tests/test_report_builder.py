@@ -79,7 +79,8 @@ def test_llm_narrative_is_grounded_and_figures_never_come_from_the_model(session
     prov = ReportLLM()
     gw = LLMGateway(session, Settings(llm_redact_pii=True, org_domains=["acme-demo.com"]), provider=prov)
     r = B.build_report(session, estate, B.get_template(session, "ciso_weekly"), tmp_path, llm=gw, by="t")
-    assert r["writer"].startswith("LLM (scripted)")
+    assert r["writer"] == "the approved AI model, grounded on computed facts"   # never the provider's name
+    assert prov.name not in r["writer"]
     for sec in r["sections"]:
         assert sec["writer"] == "llm"
         assert "2 TB" not in sec["narrative"] and "Uncited" not in sec["narrative"]

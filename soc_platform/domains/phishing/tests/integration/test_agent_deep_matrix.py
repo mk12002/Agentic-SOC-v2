@@ -209,14 +209,9 @@ def _assert_direct_test_response(agent_name: str, response_body: dict) -> None:
 def _sandbox_deterministic_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     # Keep sandbox behavior deterministic in CI/local tests by avoiding docker/executor reliance.
     from soc_platform.domains.phishing.engine.agents.sandbox_agent import agent as sandbox_agent
-    from soc_platform.domains.phishing.engine.agents.threat_intel_agent import agent as threat_intel_agent
 
     monkeypatch.setattr(sandbox_agent.settings, "sandbox_local_docker_enabled", False, raising=False)
     monkeypatch.setattr(sandbox_agent.settings, "sandbox_executor_url", "", raising=False)
-    monkeypatch.setattr(threat_intel_agent.settings, "enable_otx_lookup", False, raising=False)
-    monkeypatch.setattr(threat_intel_agent.settings, "enable_abuseipdb_lookup", False, raising=False)
-    monkeypatch.setattr(threat_intel_agent.settings, "enable_malwarebazaar_lookup", False, raising=False)
-    monkeypatch.setattr(threat_intel_agent.settings, "enable_virustotal_hash_lookup", False, raising=False)
 
 
 @pytest.mark.parametrize("agent_name", AGENTS)

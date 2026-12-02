@@ -37,6 +37,7 @@ class Role(str, Enum):
     ADMIN = "admin"
     AUTOMATION_ADMIN = "automation_admin"
     AUDITOR = "auditor"
+    CISO = "ciso"            # sees everything, changes nothing (Entra app role SOC.CISO)
 
 
 class Perm(str, Enum):
@@ -58,6 +59,7 @@ class Perm(str, Enum):
     MANAGE_REPORT_STYLE = "manage_report_style"  # the organisation's report templates, logo, brand and writing guide
     MANAGE_OWNERSHIP = "manage_ownership"  # the uploaded asset / cloud resource -> owning team mapping
     TUNE_DETECTIONS = "tune_detections"  # propose / approve / revoke detection tuning rules (two leads)
+    VIEW_EXECUTIVE = "view_executive"    # the executive view and its brief: the CISO's screen, no one else's
 
 
 DOMAINS = ("phishing", "incident", "vulnerability", "dlp")
@@ -83,6 +85,9 @@ ROLE_PERMS: dict[Role, set[Perm]] = {
     Role.ADMIN: {Perm.READ, Perm.MANAGE_CONNECTORS, Perm.READ_AUDIT, Perm.KILL_SWITCH, Perm.MANAGE_ACCESS,
                  Perm.EXPORT_EVIDENCE, Perm.MANAGE_REPORT_STYLE, Perm.MANAGE_OWNERSHIP},
     Role.AUDITOR: {Perm.READ, Perm.READ_AUDIT, Perm.EXPORT_EVIDENCE},
+    # The executive view and every screen behind it, the audit trail and evidence exports; never an approval, a
+    # policy, the kill switch or access management - those stay with the SOC's leads (separation of duties).
+    Role.CISO: {Perm.READ, Perm.READ_AUDIT, Perm.EXPORT_EVIDENCE, Perm.VIEW_EXECUTIVE},
 }
 
 

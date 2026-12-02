@@ -14,7 +14,7 @@ from soc_platform.reporting import builder
 from soc_platform.tests.test_watchlists import client, tok  # noqa: F401 - the module-scoped API client fixture
 
 INHERITED_TOOLS = {"crowdstrike", "defender_endpoint", "defender_office365", "avanan", "entra", "defender_identity",
-                   "umbrella", "canary", "delinea", "rapid7", "wiz", "threat_intel", "nvd", "epss", "cisa_kev", "sentinel"}
+                   "umbrella", "canary", "delinea", "rapid7", "wiz", "nvd", "epss", "cisa_kev", "sentinel"}
 
 
 @pytest.fixture()

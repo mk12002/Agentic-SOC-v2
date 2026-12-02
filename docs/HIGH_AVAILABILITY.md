@@ -123,6 +123,34 @@ it is a single point of failure by design.
 
 ---
 
+### 3.4 Windows hosts
+
+The same shape as 3.3 with Windows Server VMs instead of containers ([DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) section 2): each VM
+runs `deploy/windows/install.ps1`'s install - the platform as the scheduled task `\CyberDome\API` (API, console and
+built-in scheduler) under a low-privilege service account - against one shared zone-redundant PostgreSQL with
+`SOC_BLOB_STORE=database` (the launcher's default), behind the organisation's load balancer or Application Gateway
+pointed at each VM's IIS. Every guarantee of section 2 holds unchanged: the application code, leases and health checks
+are the same; only the process supervisor differs.
+
+| Failure | What happens on a Windows host | Evidence |
+|---|---|---|
+| The platform process exits or crashes | `run.ps1` restarts it after 5 s (doubling to 5 min while it keeps failing; reset after 10 minutes up) and logs the exit code | `test_windows_deployment.py` (restart and give-up limit) |
+| The launcher itself fails | Task Scheduler restarts the task every minute (up to 999 times) | task settings set by `install.ps1` |
+| The VM reboots (patching) | the task starts at boot, before anyone signs in; the other VM serves meanwhile and takes over its jobs within one 120 s lease | `test_high_availability.py` (lease takeover) |
+| A VM or zone is lost | as 3.3: the load balancer stops sending to it (its `/health/ready` fails), the other VM carries the load | section 2 |
+| A stop for maintenance | `cyberdome.ps1 stop` ends the whole process tree (uvicorn's workers outlive their parent otherwise) and the launcher exits without restarting | `test_windows_deployment.py` (stop request) |
+
+On AWS two `t3.large` Windows hosts in two Availability Zones with RDS PostgreSQL Multi-AZ cost about $482 a month on
+demand, $354 with 1-year commitments or $265 on 3-year terms (`INFRASTRUCTURE_AND_COSTS.md` section 10.1). **One Windows VM with PostgreSQL on it** (`setup_postgres.ps1`) is a
+pilot or small-site shape with no failover: a VM loss stops the platform until it is restored from backup
+(`backup.ps1` dumps nightly; keep `secrets\data_key` with the dumps).
+
+**One Windows VM with PostgreSQL on it** (`setup_postgres.ps1`) is a pilot or small-site shape with no failover: a VM
+loss stops the platform until it is restored from backup (`backup.ps1 -Register` dumps nightly; keep
+`secrets\data_key` with the dumps, in two places). Costs for NAM's hosting are to be measured in its environment.
+
+---
+
 ## 4. Deploying the Kubernetes package
 
 1. **Image**: tag a release (`v*`): CI builds both images, pushes them to the registry and signs them by digest

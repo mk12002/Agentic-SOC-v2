@@ -13,6 +13,8 @@
 | Which models | to be decided with NAM from what that region offers; chosen per feature by name, version-pinned | Configured at deployment |
 | Off | `SOC_LLM_PROVIDER=none`: every module runs on its computed path with identical figures and computed outcomes | Implemented |
 | Allow-list | `SOC_LLM_APPROVED_ENDPOINTS`, mandatory and https-only in production; any other endpoint refused | Implemented |
+| Provider and credentials | chosen by an administrator in the console (NAM's gateway through its SDK with a service account, or an API key); sealed with the data key, write-only, audited by name only, kept per provider; *Test connection*; a refused or expiring credential raises a finding | Implemented |
+| Model versions | no version hard-coded: each chosen model follows its line; a newer version in the same generation is checked (cited, no invented figure) before use; a new generation waits for an administrator; roll back | Implemented |
 
 ## 4.2 What the model is used for
 
@@ -73,7 +75,9 @@ receives a secret, a mailbox, a file's content or a whole log.
 |---|---|
 | Scheduled jobs | the scheduled features (`dlp.disposition`, `dlp.investigate`, `crosstool.summary`, ...) within the budgets |
 | A person | the person-triggered features (explain, draft, Q&A, report planning) within their own hourly / daily limit |
-| Administrators (MFA) | set budgets, per-person limits, per-feature model, answer cap, on / off - versioned and audited |
+| Administrators (MFA) | set budgets, per-person limits, per-feature model, answer cap, on / off - versioned and audited; choose the provider, enter its credentials, approve a new model generation, roll a line back |
+| A lead (MFA) | ask the AI to draft the Dome Score setup answers, review the weights and answer questions about them - words only, the model never sets a weight |
+| The CISO | the executive brief: the model narrates the view's figures and cites each one |
 
 ## 4.8 Cost and abuse controls
 

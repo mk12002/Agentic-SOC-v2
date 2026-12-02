@@ -70,13 +70,6 @@ def test_every_address_and_mailbox_is_reserved_for_testing(estate_configs):
     assert not [d for d in mailboxes if not d.endswith(RESERVED_TLDS)], sorted(mailboxes)
 
 
-def test_documentation_addresses_are_outside_addresses_for_threat_intelligence():
-    from soc_platform.connectors.tools.threat_intel import internal_indicator
-
-    assert internal_indicator("ip", "198.51.100.66") is None       # a test-net "attacker" address is looked up
-    assert internal_indicator("ip", "10.20.1.15") == "private or reserved address"
-
-
 # ------------------------------------------------------------------ scenarios
 
 

@@ -9,6 +9,7 @@ const arg = (...a) => esc(JSON.stringify(a));
 const nf = n => (n == null || n === '') ? '–' : Number(n).toLocaleString();
 const pct = (x, d = 0) => x == null ? '–' : (x * 100).toFixed(d) + '%';
 const cap = s => { const t = String(s || '').replace(/_/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
+const roleName = r => (r === 'ciso' ? 'CISO' : cap(r));
 // risk dimensions in plain words ('other' is what the SIEM connectors report)
 const DIM_LABELS = {other: 'SIEM', privileged_access: 'privileged access', threat_intel: 'threat intel', data_protection: 'data protection'};
 const domLabel = d => d === 'dlp' ? 'Data protection' : cap(d);
@@ -67,6 +68,7 @@ const I = {
   gauge: '<path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/>',
   lock: '<path d="M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3"/>',
   pulse: '<path d="M3 12h4l2-6 4 12 2-6h6"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5"/>',
   intel: '<path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.6 2.4 4.8.8.8 1.1 1.6 1.1 2.7V18h5v-1.5c0-1.1.3-1.9 1.1-2.7C16.8 12.6 18 11.2 18 9a6 6 0 0 0-6-6zM10 21h4"/>',
   cases: '<path d="M4 7h16v12H4zM9 7V5h6v2M4 12h16"/>',
   approvals: '<path d="M9 12l2 2 4-4M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z"/>',
@@ -91,7 +93,14 @@ const I = {
   filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
   panel: '<path d="M3 4h18v16H3zM9 4v16M16 9l-3 3 3 3"/>',
+  dome: '<path d="M3 19h18M5 19v-3a7 7 0 0 1 14 0v3M12 9V5M9 19v-3a3 3 0 0 1 6 0v3"/>',
+  exec: '<path d="M3 8h18v12H3zM8 8V5h8v3M3 13h18M11 13v2h2v-2"/>',
+  collapse: '<path d="M4 4h16v16H4zM9 4v16M16 9l-3 3 3 3"/>',
+  expand: '<path d="M4 4h16v16H4zM9 4v16M13 9l3 3-3 3"/>',
 };
+// the CyberDome mark: a dome over a horizon, drawn in the page's own colours
+const brandMark = () => `<div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17h16M6 17v-2a6 6 0 0 1 12 0v2M12 6.5V4M9.5 17v-1.5a2.5 2.5 0 0 1 5 0V17"/></svg></div>`;
+const brand = sub => `${brandMark()}<div class="brand-text"><div class="brand-name">CyberDome</div><div class="brand-sub">${esc(sub)}</div></div>`;
 const icon = (n, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}" aria-hidden="true">${I[n] || ''}</svg>`;
 
 // ---------------------------------------------------------------- shared components
@@ -104,8 +113,9 @@ function card(title, body, o = {}) {
 }
 function table(cols, rows, o = {}) {
   if (!rows.length) return `<div class="empty">${esc(o.empty || 'Nothing to show yet.')}</div>`;
-  // the wrapper scrolls sideways on narrow screens: focusable and named, so a keyboard user can scroll it (WCAG 2.1.1)
-  return `<div class="table-wrap" tabindex="0" role="region" aria-label="${esc(o.label || 'Table')}"><table><thead><tr>${cols.map(c => `<th class="${c.num ? 'num' : ''}">${esc(c.h || c)}</th>`).join('')}</tr></thead>
+  // focusable + named: on a phone the table scrolls sideways, and a keyboard user must be able to reach it (WCAG 2.1.1)
+  const name = o.label || `Table: ${cols.map(c => c.h || c).filter(Boolean).slice(0, 3).join(', ')}`;
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="${esc(name)}"><table><thead><tr>${cols.map(c => `<th class="${c.num ? 'num' : ''}">${esc(c.h || c)}</th>`).join('')}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>`;
 }
 const btn = (label, fn, args = [], cls = '', ic = '') =>
@@ -117,7 +127,7 @@ const skeleton = () => `<div class="card"><div class="card-b">${'<div class="ske
 const citeTip = e => [e.source, e.observed_at ? 'observed ' + dt(e.observed_at) : '', e.summary].filter(Boolean).join(' · ');
 const cite = x => {
   const ev = (x.evidence || []).length ? x.evidence : (x.evidence_ids || []).map(ref => ({ref}));
-  return ev.map(e => `<abbr class="cite" tabindex="0" data-fn="jumpEv" data-args="${arg(e.ref)}"${e.summary ? ` data-tip="${esc(citeTip(e))}" aria-label="${esc(e.ref + ': ' + citeTip(e))}"` : ''}>${esc(e.ref)}</abbr>`).join('');
+  return ev.map(e => `<abbr class="cite" tabindex="0" data-fn="jumpEv" data-args="${arg(e.ref)}"${e.summary ? ` data-tip="${esc(citeTip(e))}" aria-label="${esc(e.ref + ': ' + citeTip(e))}"` : ''}>${esc(e.ref)}</abbr>`).join(' ');
 };
 function jumpEv(ref) {
   const row = document.querySelector(`.ev[data-ref="${CSS.escape(ref)}"]`);
@@ -199,23 +209,36 @@ function columns(items, o = {}) {
 const meter = (v, max = 100) => `<div class="bar"><span style="width:${Math.max(2, Math.min(100, v / max * 100))}%;background:${v >= 75 ? 'var(--c-critical)' : v >= 50 ? 'var(--c-high)' : v >= 25 ? 'var(--c-medium)' : 'var(--c-low)'}"></span></div>`;
 
 // ---------------------------------------------------------------- navigation model
+// Groups follow CyberDome's modules: Dome Score (posture), Dome Agents (AI investigation and response), the domain
+// workflows, Dome Graph (assets, identities, coverage), Dome Connect (the tools) and Dome Comply (evidence, audit).
 const NAV = [
-  ['Operate', [['overview', 'Overview', 'overview'], ['ciso', 'Dome Score', 'gauge', '*'], ['pilot', 'Pilot scorecard', 'reports', '*'], ['intelligence', 'Intelligence', 'intel', '*'], ['cases', 'Cases', 'cases'],
-    ['approvals', 'Approvals', 'approvals']]],
+  ['Command', [['executive', 'Executive view', 'exec', '*', 'view_executive'], ['overview', 'Overview', 'overview'],
+    ['ciso', 'Dome Score', 'gauge', '*'], ['dome-score', 'Dome Score weights', 'dome', '*'],
+    ['pilot', 'Pilot scorecard', 'reports', '*']]],
+  ['Dome Agents', [['intelligence', 'Intelligence', 'intel', '*'], ['cases', 'Cases', 'cases'], ['approvals', 'Approvals', 'approvals'],
+    ['tuning', 'Tuning', 'filter'], ['policy', 'Automation policy', 'policy'], ['ai-usage', 'AI usage', 'ai']]],
   ['Domains', [['phishing', 'Phishing', 'phishing', 'phishing'], ['dlp', 'Data protection', 'lock', 'dlp'], ['vulnerabilities', 'Vulnerabilities', 'vuln', 'vulnerability'],
     ['cloud', 'Cloud posture', 'cloud', 'vulnerability']]],
-  ['Insight', [['controls', 'Dome Graph · coverage', 'pulse'], ['config', 'Dome Connect · changes', 'policy'], ['coverage', 'ATT&CK coverage', 'coverage'], ['shadow-it', 'Shadow IT', 'shadow', 'incident'],
-    ['suppliers', 'Supplier risk', 'supplier', 'phishing']]],
-  ['Govern', [['comply', 'Dome Comply', 'audit', '*'], ['watchlists', 'Watch lists', 'list'], ['tuning', 'Tuning', 'filter'], ['integrations', 'Integrations', 'plug'], ['policy', 'Automation policy', 'policy'], ['ai-usage', 'AI usage', 'ai'], ['reports', 'Reports', 'reports'],
-    ['access', 'Access', 'access'], ['audit', 'Audit log', 'audit']]],
+  ['Dome Graph', [['controls', 'Coverage and tool health', 'pulse'], ['coverage', 'ATT&CK coverage', 'coverage'], ['shadow-it', 'Shadow IT', 'shadow', 'incident'],
+    ['suppliers', 'Supplier risk', 'supplier', 'phishing'], ['watchlists', 'Watch lists', 'list']]],
+  ['Dome Connect', [['integrations', 'Integrations', 'plug'], ['config', 'Configuration changes', 'policy']]],
+  ['Dome Comply', [['comply', 'Dome Comply', 'audit', '*'], ['reports', 'Reports', 'reports'], ['audit', 'Audit log', 'audit'], ['access', 'Access', 'access']]],
 ];
+// A CISO (and no other role) gets the essentials only: the executive view, the Dome Score and the reports. Every
+// figure still drills down from those screens; the analysts' working pages stay out of the menu.
+const CISO_MENU = new Set(['executive', 'ciso', 'dome-score', 'reports']);
+const cisoOnly = () => { const r = (window.ME && window.ME.roles) || []; return r.length > 0 && r.every(x => x === 'ciso'); };
+const inMenu = ([id, , , d, perm]) => (!d || inDomain(d)) && (!perm || can(perm)) && (!cisoOnly() || CISO_MENU.has(id));
 const TITLES = {...Object.fromEntries(NAV.flatMap(([, items]) => items.map(([id, label]) => [id, label]))), story: 'Attack story', entity: 'Entity', search: 'Search'};
 
 // the product scope (core/scope.py): screens of modules this deployment does not offer are not shown
 const offered = id => !(((window.ME || {}).product || {}).hidden_screens || []).includes(id);
-const home = () => offered('overview') ? '#/overview' : inDomain('*') ? '#/ciso' : inDomain('dlp') ? '#/dlp' : '#/cases';
+// a CISO starts on the executive view; everyone else on the overview (or this build's home when it has none)
+const isCiso = () => ((window.ME && window.ME.roles) || []).includes('ciso');
+const home = () => isCiso() ? '#/executive' : offered('overview') ? '#/overview' : inDomain('*') ? '#/ciso' : inDomain('dlp') ? '#/dlp' : '#/cases';
+const landing = () => home().slice(2);
 function route() {
-  const parts = (location.hash.replace(/^#\/?/, '') || home().slice(2)).split('/').map(decodeURIComponent);
+  const parts = (location.hash.replace(/^#\/?/, '') || landing()).split('/').map(decodeURIComponent);
   return {name: parts[0], params: parts.slice(1)};
 }
 
@@ -228,7 +251,7 @@ function shell() {
       <div class="brand"><div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 17a9 9 0 0 1 18 0z" fill="currentColor"/><path d="M2 19h20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div><div class="brand-text"><div class="brand-name">CyberDome</div><div class="brand-sub">One view of every security tool</div></div>
         <button class="icon-btn side-toggle" id="side-toggle" data-fn="toggleSidebar" data-args="[]" aria-controls="side-nav" aria-expanded="${folded ? 'false' : 'true'}" aria-label="${folded ? 'Expand the menu' : 'Collapse the menu'}" title="${folded ? 'Expand the menu' : 'Collapse the menu'}">${icon('panel')}</button></div>
       <nav class="side-nav" id="side-nav" aria-label="Main">
-      ${NAV.map(([g, items]) => [g, items.filter(([id, , , d]) => offered(id) && (!d || inDomain(d)))]).filter(([, items]) => items.length).map(([g, items]) => `<div class="nav-group"><span>${g}</span></div>` + items.map(([id, label, ic]) =>
+      ${NAV.map(([g, items]) => [g, items.filter(inMenu)]).filter(([, items]) => items.length).map(([g, items]) => `<div class="nav-group"><span>${g}</span></div>` + items.map(([id, label, ic]) =>
         `<a class="nav-item" href="#/${id}" data-nav="${id}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}<span class="nav-label">${esc(label)}</span>${id === 'approvals' ? '<span class="count" id="nav-approvals" hidden></span>' : ''}</a>`).join('')).join('')}
       </nav>
       <div class="sidebar-foot">Signed in as ${esc(me.auth_method === 'api_key' ? 'service account' : me.roles.join(', ') || 'no role')}<br>${esc(me.domains.includes('*') ? 'All domains' : me.domains.join(', '))}<br>All times UTC</div>
@@ -237,6 +260,7 @@ function shell() {
       <header class="topbar">
         <div class="crumbs" id="crumbs"></div><div class="spacer"></div>
         <input class="input search-box" id="global-q" type="search" data-enter="runSearch" aria-label="Search cases, people, hosts, CVEs" placeholder="Search cases, people, hosts, CVEs…">
+        <a class="status-pill halt" id="cap-status" href="#/integrations" hidden title="A platform capability cannot run on this server - details on Integrations"><span class="dot"></span><span id="cap-text">Capability unavailable</span></a>
         <span class="status-pill halt" id="sched-status" hidden><span class="dot"></span><span id="sched-text">Scheduler stopped</span></span>
         <span class="status-pill" id="kill-status" title="Automated action status"><span class="dot"></span>Automation active</span>
         <button class="icon-btn" data-fn="toggleTheme" data-args="[]" title="Toggle light / dark" aria-label="Toggle theme" id="theme-btn"></button>
@@ -249,16 +273,41 @@ function shell() {
           </div></div>
       </header>
       <main class="content" id="main"></main>
-    </div></div>`;
+    </div>${typeof askDock === 'function' ? askDock() : ''}</div>`;
   paintThemeButton();
+  paintNavToggle();
   refreshStatus();
 }
 
+// ---------------------------------------------------------------- collapsible menu
+// The menu retracts to a rail of icons (each keeps its name as a tooltip) and expands again from the button at the
+// top right of the menu. The choice is remembered on this browser only.
+function navCollapsed() { try { return localStorage.getItem('soc_nav') === 'collapsed'; } catch (e) { return false; } }
+function toggleNav() {
+  const sh = document.querySelector('.shell'); if (!sh) return;
+  const collapsed = !sh.classList.contains('nav-collapsed');
+  sh.classList.toggle('nav-collapsed', collapsed);
+  try { localStorage.setItem('soc_nav', collapsed ? 'collapsed' : 'expanded'); } catch (e) { /* storage blocked */ }
+  paintNavToggle();
+}
+function paintNavToggle() {
+  const b = $('#nav-toggle'), sh = document.querySelector('.shell'); if (!b || !sh) return;
+  const collapsed = sh.classList.contains('nav-collapsed');
+  b.innerHTML = icon(collapsed ? 'expand' : 'collapse');
+  b.title = collapsed ? 'Expand the menu' : 'Collapse the menu';
+  b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-expanded', String(!collapsed));
+}
+
+const CAP_LABEL = {qr_decoding: 'QR decoding', fuzzy_hashing: 'Fuzzy hashing', phishing_engine: 'ML engine', yara_rules: 'YARA rules'};
 async function refreshStatus() {
   try {
     const h = await api('/health');   // the status details need the signed-in user's token
     const el = $('#kill-status');
     if (el) { el.className = 'status-pill' + (h.kill_switch ? ' halt' : ''); el.innerHTML = `<span class="dot"></span>${h.kill_switch ? 'Automation halted' : 'Automation active'}`; }
+    const cap = $('#cap-status');     // a capability that cannot load (a missing system library) is said on every screen
+    if (cap) { const d = (h.capabilities && h.capabilities.degraded) || []; cap.hidden = !d.length;
+      $('#cap-text').textContent = d.length === 1 ? `${CAP_LABEL[d[0]] || d[0]} unavailable` : `${d.length} capabilities unavailable`; }
     const sch = $('#sched-status');   // a stopped scheduler cannot alert on its own: say so on every screen
     if (sch) { sch.hidden = !(h.scheduler && ['stale', 'stuck'].includes(h.scheduler.state));
       $('#sched-text').textContent = h.scheduler && h.scheduler.state === 'stuck' ? `Scheduler stuck (${h.scheduler.stuck_job})` : 'Scheduler stopped'; sch.title = h.scheduler && h.scheduler.last_run ? 'Last job run ' + h.scheduler.last_run.slice(0, 16).replace('T', ' ') + ' UTC' : ''; }
@@ -285,6 +334,10 @@ async function render() {
   main.innerHTML = skeleton();
   if (!view || !offered(name)) { main.innerHTML = empty('Page not found'); return; }
   const scope = NAV.flatMap(([, items]) => items).find(([id]) => id === name);   // a screen outside the user's data scope
+  if (scope && scope[4] && !can(scope[4])) {                                      // a screen for one role (the CISO's)
+    main.innerHTML = page(title, '', '', empty('This screen is for the CISO.'));
+    return;
+  }
   if (scope && scope[3] && !inDomain(scope[3])) {
     main.innerHTML = page(title, '', '', empty(scope[3] === '*' ? 'This screen spans every domain, so it needs all-domain access. Your sign-in is limited to ' + window.ME.domains.join(', ') + '.'
       : `This screen shows ${scope[3]} data, which is outside your data scope (${window.ME.domains.join(', ')}).`));
@@ -365,7 +418,7 @@ function signInScreen() {
     <div class="brand" style="padding:0"><div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 17a9 9 0 0 1 18 0z" fill="currentColor"/><path d="M2 19h20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div><div><div class="brand-name">CyberDome</div><div class="brand-sub">AI-first security operations</div></div></div>
     <h1>Sign in</h1>
     <div class="field"><label for="si-user">Work email</label><input class="input" id="si-user" value="lena@acme-demo.com" autocomplete="username"></div>
-    <div class="field"><label for="si-role">Role</label><select id="si-role">${['lead', 'analyst', 'auditor', 'automation_admin', 'admin'].map(r => `<option value="${r}">${cap(r)}</option>`).join('')}</select></div>
+    <div class="field"><label for="si-role">Role</label><select id="si-role">${['lead', 'analyst', 'ciso', 'auditor', 'automation_admin', 'admin'].map(r => `<option value="${r}">${roleName(r)}</option>`).join('')}</select></div>
     <div class="field"><label for="si-scope">Data scope</label><select id="si-scope">${[['', 'All domains'], ['phishing', 'Phishing only'], ['incident', 'Incident only'], ['vulnerability', 'Vulnerability only'], ['dlp', 'Data protection only']].filter(([v]) => (AUTH || {}).product_scope !== 'nam' || !['phishing', 'vulnerability'].includes(v)).map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></div>
     <button class="btn primary" data-fn="signIn" data-args="[]" style="justify-content:center;height:36px">Continue</button>
     <div class="foot">Development sign-in. In production the console uses Microsoft Entra ID single sign-on with MFA; this form is only available when <code>SOC_AUTH_MODE=dev</code>.</div>
@@ -374,17 +427,22 @@ function signInScreen() {
   paintThemeButton();
 }
 async function signIn() {
-  const u = $('#si-user').value.trim(), role = $('#si-role').value, scope = $('#si-scope').value;
-  const r = await fetch(`/api/v1/dev/token?user=${encodeURIComponent(u)}&roles=${encodeURIComponent(role)}${scope ? '&domains=' + encodeURIComponent(scope) : ''}`);
+  // no per-domain choice: every sign-in sees phishing, incident and vulnerability cases alike
+  const u = $('#si-user').value.trim(), role = $('#si-role').value;
+  const r = await fetch(`/api/v1/dev/token?user=${encodeURIComponent(u)}&roles=${encodeURIComponent(role)}`);
   if (!r.ok) { toast('Development sign-in is disabled on this server. Use Entra ID SSO.', true); return; }
   TOKEN = (await r.json()).token;
   try { sessionStorage.setItem('soc_token', TOKEN); } catch (e) { /* ignore */ }
-  boot();
+  boot();                       // sign-out cleared the page: each role starts on its own landing page
+
 }
 async function signOut(expired = false) {
   if (!expired && TOKEN) { try { await fetch('/api/v1/auth/logout', {method: 'POST', headers: {Authorization: 'Bearer ' + TOKEN}}); } catch (e) { /* ignore */ } }
   TOKEN = '';
   try { sessionStorage.removeItem('soc_token'); } catch (e) { /* ignore */ }
+  // the next person starts on their own role's landing page, not on the page the last one left open (an expired
+  // session is the same person signing back in: they return to where they were)
+  if (!expired) history.replaceState(null, '', location.pathname);
   if (!expired && AUTH && AUTH.mode === 'entra') {       // end the Entra session too, then come back here
     location.assign(`${entraBase()}/logout?post_logout_redirect_uri=${encodeURIComponent(redirectUri())}`);
     return;
@@ -437,6 +495,12 @@ document.addEventListener('click', ev => {
   try { args = JSON.parse(el.dataset.args || '[]'); } catch (e) { return; }
   if (el.tagName === 'BUTTON') { el.disabled = true; setTimeout(() => { el.disabled = false; }, 400); }
   Promise.resolve().then(() => fn(...args)).catch(() => { /* reported via toast */ });
+});
+// live controls (a slider, a number box): data-input names the handler, which receives the element
+document.addEventListener('input', ev => {
+  const el = ev.target.closest('[data-input]');
+  const fn = el && ALLOWED[el.dataset.input];
+  if (fn) Promise.resolve().then(() => fn(el)).catch(() => { /* reported via toast */ });
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.matches('input[data-enter]')) {

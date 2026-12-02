@@ -38,6 +38,11 @@ routine text, large for summaries), and who triggers it. Each can be switched of
 | `intelligence.plan` / `intelligence.answer` | small / large | a person (Intelligence Q&A) | chooses read-only tools for a question; the cited answer | the answer from the tools' results |
 | `report.plan` / `report.section.*` | small / large | a person (Reports) | plans a report from words (NAM sources only); writes section commentary citing figures | a fixed plan; deterministic commentary |
 | `tuning.draft` | small | a lead (Tuning) | turns a request in words into a draft rule from the fixed menu, checked by the platform | the platform's own parser |
+| `executive.brief` | large | the CISO (*Write a brief* on the Executive view) | narrates the view's figures (K#), each cited | sentences written by the platform from the same figures |
+| `dome.profile_draft` | small | a lead (Dome Score weights) | drafts the setup answers from the lead's description; only the fixed choices survive, nothing counts until confirmed | the platform drafts the staff-size answer from the directory |
+| `dome.weights_review` / `dome.weights_qa` | large | a lead | reviews the weights against the evidence and answers questions about them: cited words, **never a value** - a statement proposing one is dropped | the platform's analysis from the formula's reasons |
+| `dome.rebaseline_impact` | large | a lead proposing a re-baseline | what the new weights change in the recalculated history | the changes written out by rule |
+| (`llm.model_upgrade_check`) | - | the `llm_catalogue` job | one grounded question on synthetic evidence that a newer model version must answer well before it is used | the version is not adopted |
 
 ## 3. Guardrails that hold at every stage
 
@@ -89,7 +94,15 @@ Each has a test that fails when it is removed.
   text. Never a secret, never a whole mailbox or log.
 * **NAM's own LLM gateway** is configuration, not code: `SOC_LLM_PROVIDER=openai_compatible` (or `anthropic`),
   `SOC_LLM_ENDPOINT`, `SOC_LLM_AUTH_HEADER` / `SOC_LLM_AUTH_PREFIX`, `SOC_LLM_EXTRA_HEADERS`, `SOC_LLM_CA_BUNDLE`,
-  `SOC_LLM_JSON_MODE`, `SOC_LLM_MAX_TOKENS_FIELD` ([DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) section 6).
+  `SOC_LLM_JSON_MODE`, `SOC_LLM_MAX_TOKENS_FIELD` ([DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) section 6) - or a gateway
+  reached through its own Python SDK with a service account (`enterprise_gateway`; the module named only by
+  `SOC_LLM_GATEWAY_SDK`).
+* **Chosen in the console:** an administrator picks the provider and enters its credentials on *AI usage -> AI
+  integration*; the console's choice wins over the settings. Credentials are sealed with `SOC_DATA_KEY`, never shown or
+  logged again, and kept per provider (a switch never sends one vendor's key to another). OpenRouter requests carry
+  `data_collection: deny`. Residency still decides which providers and endpoints go on the approved list.
+* **No outside reputation service:** indicators (IPs, domains, URLs, hashes) are never sent to an outside reputation
+  service - the threat-intelligence connector was removed; the organisation's own tools judge them.
 
 ## 6. Budgets and limits - set by administrators in the console
 
@@ -113,6 +126,12 @@ with its reason, and a person sees why ("Written by the platform without the mod
 **Choosing the model per feature:** the *By feature* table shows calls, tokens, cost, the usable rate and the share
 of statements the evidence check removed, and advises *try a smaller model*, *use a larger one* or *keep* - from
 figures computed in code. Change one feature at a time and compare.
+
+**Model versions** (*AI usage -> Model versions*): no version is hard-coded. A feature's model follows its line
+(the provider's list is read every 6 hours, `llm_catalogue`): a newer version in the same generation is adopted after
+it passes the platform's check; a new generation waits for an administrator; *Roll back* returns a line and blocks the
+version; a model being retired is a finding before calls fail. A feature with *newest* off is pinned, and automatic
+upgrades can be switched off for all.
 
 Other settings: `SOC_LLM_TIMEOUT_SECONDS` / `SOC_LLM_TIMEOUT_LARGE_SECONDS` (30 / 120), `SOC_LLM_BREAKER_FAILURES` /
 `SOC_LLM_BREAKER_SECONDS` (3 / 60: after 3 failures the model is skipped for 60 s), `SOC_LLM_CONCURRENCY` (4),

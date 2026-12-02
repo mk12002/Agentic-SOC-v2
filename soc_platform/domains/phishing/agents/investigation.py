@@ -224,8 +224,14 @@ def user_impact(reg: ConnectorRegistry, em: DecomposedEmail, recipients: list[st
                     if lab in per_user:
                         per_user[lab]["reached_site"] = True
             reached = sorted(u for u, x in per_user.items() if x["reached_site"])
+            # Umbrella's own classification of the destination (malware, phishing...) - the organisation's DNS
+            # security tool, not an outside reputation service
+            security = sorted({str(c.get("label")) for r in rows for c in r.get("categories") or []
+                               if c.get("type") == "security" and c.get("label")})
             ev.append(EvidenceItem(f"Umbrella: {d} resolved {len(rows)} time(s); users whose devices reached it: "
-                                   f"{reached or 'none'}", "umbrella", "dns", {"domain": d, "reached": reached}))
+                                   f"{reached or 'none'}"
+                                   + (f"; Umbrella security categories: {', '.join(security)}" if security else ""),
+                                   "umbrella", "dns", {"domain": d, "reached": reached, "security_categories": security}))
     affected = sorted(u for u, x in per_user.items() if x["clicked"] or x["reached_site"])
     mde, cs, entra = _get(reg, "defender_endpoint"), _get(reg, "crowdstrike"), _get(reg, "entra")
     iocs = em.urls + em.url_domains + [a.sha256 for a in em.attachments]

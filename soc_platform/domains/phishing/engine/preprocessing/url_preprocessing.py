@@ -139,11 +139,6 @@ def _extract_top1m_domains(file_path: Path) -> list[str]:
     return [f"http://{value.strip()}" for value in values if str(value).strip()]
 
 
-def _extract_urlhaus_urls(file_path: Path) -> list[str]:
-    # URLhaus CSV dumps have comments and no header; URL is column index 2.
-    return _extract_csv_index(file_path, 2)
-
-
 def _inject_benign_variants(urls: list[str], rng: random.Random) -> tuple[list[str], int]:
     if not urls or BENIGN_VARIANT_RATIO <= 0:
         return urls, 0
@@ -194,18 +189,6 @@ def _collect_source_rows(base: Path, rng: random.Random) -> tuple[list[tuple[str
             "loader": lambda p: _extract_csv_column(p, "url"),
         },
         {
-            "name": "malicious.urlhaus_online",
-            "label": 1,
-            "path": base / "url_dataset" / "malicious" / "urlhaus_urls.csv",
-            "loader": _extract_urlhaus_urls,
-        },
-        {
-            "name": "malicious.urlhaus_recent",
-            "label": 1,
-            "path": base / "url_dataset" / "malicious" / "urlhaus_recent.csv",
-            "loader": _extract_urlhaus_urls,
-        },
-        {
             "name": "malicious.kaggle_non_benign",
             "label": 1,
             "path": base / "url_dataset" / "malicious_phish.csv",
@@ -216,12 +199,6 @@ def _collect_source_rows(base: Path, rng: random.Random) -> tuple[list[tuple[str
             "label": 1,
             "path": base / "threat_intelligence" / "urls" / "malicious_urls.csv",
             "loader": lambda p: _extract_csv_column(p, "url"),
-        },
-        {
-            "name": "malicious.threat_intel_urlhaus",
-            "label": 1,
-            "path": base / "threat_intelligence" / "urls" / "urlhaus_urls.csv",
-            "loader": _extract_urlhaus_urls,
         },
         {
             "name": "benign.top_1m",

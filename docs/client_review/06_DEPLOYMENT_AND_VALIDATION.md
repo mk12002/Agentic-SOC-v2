@@ -20,7 +20,7 @@ figure is computed.
 
 | # | Prerequisite | Owner | Needed for |
 |---|---|---|---|
-| P1 | The hosting environment in NAM's data centre or an Indian region; a Kubernetes cluster (or Docker host) and PostgreSQL 16 | NAM infrastructure | Phase 1 |
+| P1 | The hosting environment in NAM's data centre or an Indian region; a Kubernetes cluster, a Docker host or Windows Server hosts (`deploy/windows`), and PostgreSQL 16 | NAM infrastructure | Phase 1 |
 | P2 | An Entra ID app registration with app roles; Conditional Access requiring MFA | NAM identity | Phase 1 |
 | P3 | A vault for secrets, mounted as files | NAM infrastructure | Phase 1 |
 | P4 | For each Phase 1 tool: the vendor's API documentation for NAM's installed version, and a read-only service account | NAM security engineering + vendors | Phase 1 |

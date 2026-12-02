@@ -7,9 +7,9 @@
 | [ENGINEERING.md](ENGINEERING.md) | how it is built and why: the platform core and the NAM modules (section 9A), security, reliability, testing, the decision log | you change the code |
 | [AI_AND_AUTONOMY.md](AI_AND_AUTONOMY.md) | what the model does, what it may decide, the earned-autonomy ladder, guardrails, residency, budgets, cost measurement | anyone asks "what does the AI decide?" |
 | [CONNECTORS.md](CONNECTORS.md) | NAM's tools: each connector's streams, actions, settings, permissions, what is still to confirm (generated) | you onboard a tool |
-| [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | deploying into NAM's environment: hosting, database, secrets, Entra, each tool, the LLM gateway, rollout by phase, first syncs, the go-live checklist, open decisions | you deploy |
-| [OPERATIONS.md](OPERATIONS.md) | settings, jobs, monitoring, logs and traces, access, notifications, every module's operation, backups, connecting and changing tools | you run it |
-| [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md) | no single point of failure, the Kubernetes package, backups and recovery, the failover drill | you design the production deployment |
+| [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | deploying into NAM's environment: hosting (containers, Kubernetes or Windows Server hosts), database, secrets, Entra, each tool, the LLM gateway, rollout by phase, first syncs, the go-live checklist, open decisions | you deploy |
+| [OPERATIONS.md](OPERATIONS.md) | settings, jobs, the executive view, the urgent strip and the Dome Score baseline, the AI provider and model versions, monitoring, logs and traces, access, notifications, every module's operation, backups, connecting and changing tools | you run it |
+| [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md) | no single point of failure, the Kubernetes package, Windows hosts, backups and recovery, the failover drill | you design the production deployment |
 | [SECURITY.md](SECURITY.md) | threat model, NAM's decision rules, penetration tests (round 39), supply chain, operator responsibilities | a security review |
 | [FAILURE_MODES.md](FAILURE_MODES.md) | failure → detection → behaviour → status, NAM's tools first | something breaks |
 | [RUN_GUIDE.md](RUN_GUIDE.md) | running locally and in Docker, accounts, the sample data, driving each module, reset, troubleshooting | you run a demo |

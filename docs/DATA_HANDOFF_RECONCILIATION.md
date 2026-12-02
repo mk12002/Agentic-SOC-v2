@@ -37,7 +37,7 @@ one per tool family (Delinea counts as two products, as in the workbook) and 8 f
 | NVD | `nvd` | CVE metadata |
 | EPSS | `epss` | exploit probability |
 | CISA KEV | `cisa_kev` | known exploited vulnerabilities |
-| Threat intelligence fusion | `threat_intel` | 8 sources, each opt-in; internal indicators never sent out |
+| Threat intelligence fusion | removed | no outside indicator-reputation service is used; indicators are judged by the organisation's own tools |
 | Jira | `jira` | alternative to ServiceNow |
 | Ownership CSV | `cmdb_csv` | fallback ownership source |
 | Ownership mapping upload | console (`core/ownership.py`) | cloud resources and hosts the CMDB does not hold (Wiz above all): resource / subscription -> team |

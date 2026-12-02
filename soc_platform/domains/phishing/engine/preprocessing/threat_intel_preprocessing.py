@@ -20,7 +20,6 @@ import random
 import time
 from datetime import UTC
 from pathlib import Path
-from urllib.parse import urlparse
 
 import numpy as np
 import pandas as pd
@@ -122,54 +121,6 @@ def _parse_malicious_ips(path: Path) -> list[dict]:
     return rows
 
 
-def _parse_urlhaus(path: Path) -> list[dict]:
-    """Parse urlhaus_urls.csv (comment lines start with #)."""
-    rows = []
-    with path.open("r", encoding="utf-8", errors="ignore") as f:
-        lines = [l for l in f if not l.startswith("#")]
-    reader = csv.DictReader(lines)
-    for r in reader:
-        # URLhaus columns may have leading spaces/quotes
-        url = ""
-        for key in ["url", " \"url\"", "\"url\""]:
-            if key in r:
-                url = r[key].strip().strip('"').strip()
-                break
-        if not url:
-            continue
-
-        # Extract domain from URL for the domain IOC
-        try:
-            parsed = urlparse(url)
-            domain = (parsed.hostname or "").lower()
-        except Exception:
-            domain = ""
-
-        first_seen = ""
-        for key in ["dateadded", " \"dateadded\"", "\"dateadded\""]:
-            if key in r:
-                first_seen = r[key].strip().strip('"')
-                break
-
-        ts = _parse_date(first_seen)
-        rows.append({
-            "indicator": url.lower(),
-            "ioc_type": "url",
-            "source": "urlhaus",
-            "first_seen_ts": ts,
-            "updated_ts": int(time.time()),
-        })
-        if domain:
-            rows.append({
-                "indicator": domain,
-                "ioc_type": "domain",
-                "source": "urlhaus:derived",
-                "first_seen_ts": ts,
-                "updated_ts": int(time.time()),
-            })
-    return rows
-
-
 def _parse_malicious_urls(path: Path) -> list[dict]:
     """Parse malicious_urls.csv (generic format)."""
     rows = []
@@ -242,7 +193,6 @@ def ingest_all_malicious_feeds() -> pd.DataFrame:
         (DATASET_ROOT / "domains" / "malicious_domains.csv", _parse_malicious_domains),
         (DATASET_ROOT / "ips" / "feodotracker_ips.csv", _parse_feodotracker),
         (DATASET_ROOT / "ips" / "malicious_ips.csv", _parse_malicious_ips),
-        (DATASET_ROOT / "urls" / "urlhaus_urls.csv", _parse_urlhaus),
         (DATASET_ROOT / "urls" / "malicious_urls.csv", _parse_malicious_urls),
         (DATASET_ROOT / "hashes" / "full.csv", _parse_hashes),
     ]

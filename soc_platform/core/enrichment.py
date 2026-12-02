@@ -38,7 +38,7 @@ DIMENSIONS = {
     "exposure": ("host", "cve"),
     "cloud": ("host", "cve"),
     "email": ("user", "domain", "url", "hash", "email_message"),
-    "threat_intel": ("ip", "domain", "url", "hash", "cve"),
+    "threat_intel": ("cve",),          # public vulnerability intel (NVD, EPSS, CISA KEV); no indicator reputation
     "ticketing": ("host",),
 }
 

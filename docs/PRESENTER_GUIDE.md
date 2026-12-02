@@ -21,8 +21,8 @@ window (window 2) for the second approvals.
 |---|---|---|---|---|
 | 1 | 2 | Dome Score (lands there) | the gauge, band and trend; the five domain tiles - privileged access and web "not measured" | "One number for the CISO, computed from what the tools report. Two domains say 'not measured' rather than inventing a figure - Arcon and Cloudflare come in Phase 2." |
 | 2 | 2 | Dome Score → *What would raise the score most* | the levers with points and where to fix each | "Not an AI opinion: arithmetic on the formula's own factors. Each lever links to the screen where it is fixed." |
-| 3 | 2 | Dome Score → *Score formula* | the weights; open *Change the weights*, set web to 10, *Preview*, *Propose* | "The weights are the CISO's call. A lead proposes, the preview shows the score under both, a second lead approves. Every surface says 'draft' until then." |
-| 4 | 1 | window 2 → Dome Score | *Approve* as Lars; back in window 1 the subtitle says the version agreed | "Two people, audited. The proposer cannot approve their own." |
+| 3 | 2 | *Dome Score weights* | *Autonomous* → pick "data theft" as a concern → *Confirm answers and suggest weights*: each weight with its reasons; the analysis and its tensions; *Fix these weights* | "The weights are fixed once, as a baseline, so the score stays comparable. A published formula suggests them from the tools, the gaps and the answers Lena confirms; the AI challenges them in words but never sets a number. After this they are locked." |
+| 4 | 1 | *Propose a re-baseline* (reason) → window 2 *Approve* as Lars | the history: the trend recalculated, the archive as reported | "Changing them later is a re-baseline: a reason and a second lead. Past scores are never rewritten - the trend is recalculated, the archive keeps what was reported." |
 | 5 | 3 | Dome Graph · coverage | 6 of 10 devices fully covered; the 4 short and why (missing, silent, off); devices ranked by personal-data alerts; tool health: certificate, failed job, people outside every DLP policy group | "Coverage against the AD baseline, per control. Silent is measured from the tool's own newest report, not the clock. A tool that reports no health is 'not reported', never 'healthy'." |
 | 6 | 3 | Data protection | 14 alerts: escalate 3, close benign 8, review 3; open the jane.doe alert: facts F1..., the computed disposition with its rule (E1, E2, E3), the subject shown as untrusted | "The decision reads structured facts - who, what data, where, which device. The subject line says 'approved transfer per manager'; no rule reads it. That is how an insider cannot talk the system out of an alert." |
 | 7 | 2 | Data protection → decision types | all at shadow; target not set | "The AI decides alongside the analyst from day one, in shadow - nothing happens. It moves up only when NAM's SOC lead sets a target, it meets it, and a second lead approves. If its agreement slips, it drops back by itself." |
@@ -33,6 +33,11 @@ window (window 2) for the second approvals.
 | 12 | 1 | Audit log | the chain verified; a trace | "Every decision, by a person or the AI, is in a tamper-evident chain." |
 
 **Short version (8 minutes):** steps 1, 5, 6, 8, 10.
+
+**For a CISO audience** add: sign in as `cleo@acme-demo.com`, CISO - the *Executive view* (headline figures against the
+period before, *What needs a decision* by due date in their own time zone, *Write a brief*); the CISO reads every
+screen and changes nothing. Point at *Needs immediate attention* on the Dome Score screen: recent serious cases nobody
+owns, why each is urgent, *Take it*.
 
 ## 2. How every figure is computed
 
@@ -51,7 +56,14 @@ window (window 2) for the second approvals.
   tool-health finding (cap 10), rounded and kept within 0-100. Bands (draft): strong ≥ 85, fair ≥ 70, weak ≥ 50, poor
   below.
 * **Every response carries the factors**, so the score can be recomputed by hand; the default weights and penalties
-  are a draft until two leads approve a version.
+  are a draft until a lead fixes the first baseline (*Dome Score weights*: each weight 5-40, together 100) - then they
+  are locked, and only a re-baseline (a reason, a second lead) changes them. *Dome Score weights* shows each domain's
+  share and the points it contributes; the trend is recalculated under the weights in force, the archive as reported.
+* **The autonomous suggestion** (published formula, `dome_baseline.suggest`): from the default weights, +up to 10 for
+  endpoint by the share of devices without a reporting EDR agent, +up to 10 for data protection by the share of DLP /
+  encryption checks that fall short, +up to 10 for identity by the share of people with a high-risk sign-in, the case
+  mix of the last 90 days (only with 10 cases or more), fixed points per confirmed setup answer; a domain nothing
+  measures gets the minimum; then scaled to whole weights 5-40 adding to 100.
 * **Levers**: for a domain factor, its effect × the domain's share of the measured weight; for a penalty, its points
   in full. An upper bound (a domain at 0 or 100 regains less).
 * **Movement**: today's score against the oldest stored day of the last 30, per domain; a change of weights is named.

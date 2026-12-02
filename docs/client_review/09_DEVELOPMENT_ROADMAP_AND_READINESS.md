@@ -15,7 +15,10 @@
 | Dome Graph: control coverage | Built |
 | Dome Agents: DLP triage, AI investigator, earned autonomy (shadow, recommend), DLP rule changes with classification quality | Built |
 | Cross-tool cases | Built (privileged check-outs wait for Arcon) |
-| Dome Score, adjustable weights, CISO view, board deck and weekly brief | Built |
+| Dome Score, CISO view, board deck and weekly brief; weights fixed once as a baseline, re-baseline by a second lead, history restated | Built |
+| Executive view (CISO role), Needs immediate attention, Ask CyberDome | Built |
+| AI provider chosen in the console (NAM's gateway SDK, sealed credentials), model versions followed and checked, platform capability checks | Built (the gateway's SDK is first exercised by *Test connection* in NAM's environment) |
+| Hosting packages: containers, Kubernetes (Azure / on-premises), Windows Server hosts | Built (Windows tested on Windows 11 and CI's Windows Server; NAM's server image not yet) |
 | Dome Comply: catalogue, evidence, audit pack, breach assessments, reportability, drafts | Built (catalogue a draft; NAM's control list and deadlines to confirm) |
 | Pilot scorecard | Built |
 | Platform essentials: cases, approvals, actions and policy (containment four-eyes), AI gateway and usage policy, watch lists, notifications, reports, access, audit | Built |

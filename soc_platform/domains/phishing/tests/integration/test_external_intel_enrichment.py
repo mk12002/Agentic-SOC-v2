@@ -48,12 +48,8 @@ def test_threat_intel_external_enrichment_fusion(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(
         threat_intel_agent,
         "_external_enrichment_score",
-        lambda _iocs: (0.8, ["otx_hit:domain:evil.example"]),
+        lambda _iocs: (0.8, ["whois_newly_registered_domain:evil.example:5d"]),
     )
-    monkeypatch.setattr(threat_intel_agent.settings, "enable_otx_lookup", True, raising=False)
-    monkeypatch.setattr(threat_intel_agent.settings, "enable_abuseipdb_lookup", False, raising=False)
-    monkeypatch.setattr(threat_intel_agent.settings, "enable_malwarebazaar_lookup", False, raising=False)
-    monkeypatch.setattr(threat_intel_agent.settings, "enable_virustotal_hash_lookup", False, raising=False)
 
     result = threat_intel_agent.analyze(
         {
@@ -70,7 +66,7 @@ def test_threat_intel_external_enrichment_fusion(monkeypatch: pytest.MonkeyPatch
     assert result["risk_score"] == pytest.approx(0.800, abs=1e-3)
     assert result["confidence"] == pytest.approx(0.850, abs=1e-3)
     assert any(str(item).startswith("ioc_match:") for item in result["indicators"])
-    assert "external_threat_enrichment_enabled" in result["indicators"]
+    assert "whois_newly_registered_domain:evil.example:5d" in result["indicators"]
 
 
 def test_url_agent_risk_gap_and_confidence_penalty(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,7 +101,7 @@ def test_url_agent_risk_gap_and_confidence_penalty(monkeypatch: pytest.MonkeyPat
 
 def test_url_agent_brand_impersonation_floor(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(url_agent, "_any_external_lookup_enabled", lambda: True)
-    monkeypatch.setattr(url_agent, "_external_score", lambda _url: (0.0, ["openphish_unavailable", "urlhaus_unavailable"]))
+    monkeypatch.setattr(url_agent, "_external_score", lambda _url: (0.0, ["openphish_unavailable"]))
     monkeypatch.setattr(url_agent, "extract_features", lambda payload: payload)
     monkeypatch.setattr(url_agent, "load_model", lambda: object())
     monkeypatch.setattr(

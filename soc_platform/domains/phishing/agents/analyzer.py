@@ -115,12 +115,11 @@ def lookalike(domain: str, protected: list[str]) -> tuple[str, str] | None:
 class HeuristicAnalyzer:
     name = "heuristic"
 
-    def __init__(self, *, org_domains: list[str] | None = None, threat_intel: Any = None,
+    def __init__(self, *, org_domains: list[str] | None = None,
                  partner_domains: list[str] | None = None) -> None:
         self.org_domains = [d.lower() for d in (org_domains or [])]
         # key suppliers / partners (U18): their look-alikes are impersonation, like look-alikes of our own domains
         self.partner_domains = [d.lower() for d in (partner_domains or [])]
-        self.ti = threat_intel
 
     def analyze(self, em: DecomposedEmail, raw: bytes | None = None) -> AnalysisResult:
         s: list[Signal] = []
@@ -191,30 +190,6 @@ class HeuristicAnalyzer:
                 add("risky_attachment", 0.25, f"attachment {a.filename} has a high-risk file type", "attachment")
             if a.has_macros_hint:
                 add("macro_attachment", 0.3, f"attachment {a.filename} contains VBA macros", "attachment")
-        if self.ti is not None:
-            # sorted: the same e-mail always checks the same indicators (a set's order changes between runs)
-            iocs = [("domain", d) for d in sorted({em.sender_domain, *em.url_domains} - {None, ""})] + \
-                   [("hash", a.sha256) for a in em.attachments] + ([("ip", em.origin_ip)] if em.origin_ip else [])
-
-            def enrich(ioc: tuple[str, str]) -> dict | None:
-                try:
-                    return self.ti.enrich(*ioc)
-                except Exception:
-                    logging.getLogger(__name__).warning("threat-intel lookup failed for an indicator; source treated as unavailable", exc_info=True)
-                    return None
-
-            with ThreadPoolExecutor(max_workers=8) as pool:  # lookups in parallel, results in a fixed order
-                found = list(pool.map(enrich, iocs[:12]))
-            ti_results = [{"type": itype, "value": v, "verdict": e.get("verdict"), "sources_hit": e.get("sources_hit", 0)}
-                          for (itype, v), e in zip(iocs[:12], found, strict=True) if e is not None]
-            for (itype, v), e in zip(iocs[:12], found, strict=True):
-                if e is None:
-                    continue
-                if e.get("verdict") == "malicious":
-                    add("threat_intel_malicious", 0.35, f"{itype} {v} rated malicious by "
-                                                        f"{e['sources_hit']} intel source(s)", "threat_intel")
-                elif e.get("verdict") == "suspicious":
-                    add("threat_intel_suspicious", 0.15, f"{itype} {v} rated suspicious", "threat_intel")
         if self.org_domains and em.sender_domain in self.org_domains and auth.get("dmarc") == "pass" and not s:
             add("internal_authenticated", -0.3, "authenticated internal sender", "header")
         if auth.get("dmarc") == "pass" and auth.get("dkim") == "pass" and not la:
@@ -223,7 +198,7 @@ class HeuristicAnalyzer:
         score = max(0.0, min(1.0, sum(x.weight for x in s)))
         names = {x.name for x in s}
         bulk = bool(BULK.search(em.subject + " " + em.body_text + " " + em.body_html))
-        verdict = ("malicious" if score >= 0.7 or ("threat_intel_malicious" in names and score >= 0.5) else
+        verdict = ("malicious" if score >= 0.7 else
                    "suspicious" if score >= 0.35 else
                    "spam" if (bulk or urgency) and not names & {"lookalike_sender_domain", "lookalike_url_domain",
                                                                "credential_lure", "bec_payment_request",
@@ -252,7 +227,7 @@ class HeuristicAnalyzer:
         return AnalysisResult(verdict, round(score, 3), confidence, s, "heuristic",
                               counterfactual={"signals_that_drive_verdict": cf_needed,
                                               "note": "verdict drops below 'suspicious' only if all of these were absent"},
-                              mitre=mitre, raw={"threat_intel": ti_results} if self.ti is not None else {})
+                              mitre=mitre)
 
 
 class EngineAnalyzer:
@@ -264,8 +239,8 @@ class EngineAnalyzer:
 
     OFFLINE_ENV: ClassVar[dict[str, str]] = {
         "AZURE_OPENAI_API_KEY": "", "AZURE_OPENAI_ENDPOINT": "", "AZURE_SEARCH_ENABLED": "false",
-        "AZURE_SEARCH_API_KEY": "", "AZURE_OCR_KEY": "", "VIRUSTOTAL_API_KEY": "", "GOOGLE_SAFE_BROWSING_API_KEY": "",
-        "ABUSEIPDB_API_KEY": "", "URLSCAN_API_KEY": "", "SHODAN_API_KEY": "", "OTX_API_KEY": "",
+        "AZURE_SEARCH_API_KEY": "", "AZURE_OCR_KEY": "", "GOOGLE_SAFE_BROWSING_API_KEY": "",
+        "URLSCAN_API_KEY": "",
         "THREAT_INTEL_AUTO_REFRESH_ENABLED": "0", "SANDBOX_LOCAL_DOCKER_ENABLED": "0", "SANDBOX_EXECUTOR_URL": "",
         "ACTION_SIMULATED_MODE": "1", "ACTION_REQUIRE_APPROVAL": "1", "REQUEST_DEDUPLICATION_ENABLED": "false",
         "ENGINE_DATABASE_ENABLED": "0", "DOMAIN_WHOIS_ENABLED": "0",
@@ -276,17 +251,16 @@ class EngineAnalyzer:
     # project's .env file itself when first imported, so code that imported it earlier kept the real keys and sent
     # image attachments to an Azure OCR service and e-mail URLs / hashes to public lookup services.
     OFFLINE_SETTINGS: ClassVar[dict[str, Any]] = {
-        **{f"enable_{s}": False for s in ("virustotal_url_lookup", "google_safe_browsing_lookup", "openphish_lookup",
-                                         "urlhaus_lookup", "otx_lookup", "abuseipdb_lookup", "malwarebazaar_lookup",
-                                         "virustotal_hash_lookup", "external_feed_harvesting")},
+        **{f"enable_{s}": False for s in ("google_safe_browsing_lookup", "openphish_lookup",
+                                         "external_feed_harvesting")},
         "storyline_enable_llm_mitre_enrichment": False, "threat_intel_auto_refresh_enabled": False,
         "azure_search_enabled": False, "sandbox_local_docker_enabled": False,
         # QR/barcode text from images is decoded locally (the Azure OCR credentials are cleared below); pinned so the
         # verdicts do not depend on whether a developer's .env happens to enable it (the evaluations ran with it on)
         "enable_ocr_extraction": True,
         **{k: None for k in ("azure_ocr_endpoint", "azure_ocr_key", "azure_openai_endpoint", "azure_openai_api_key",
-                             "virustotal_api_key", "google_safe_browsing_api_key", "otx_api_key", "abuseipdb_api_key",
-                             "urlscan_api_key", "shodan_api_key", "azure_search_api_key", "graph_client_secret",
+                             "google_safe_browsing_api_key",
+                             "urlscan_api_key", "azure_search_api_key", "graph_client_secret",
                              "quarantine_api_url", "soc_alert_api_url", "sandbox_executor_url",
                              "sandbox_executor_shared_token", "sandbox_cape_url", "sandbox_cape_token")},
     }
@@ -315,9 +289,11 @@ class EngineAnalyzer:
         """The agents run inside the platform. The sandbox agent is left out unless an isolated detonation host is
         configured (``SOC_PHISHING_SANDBOX=1``): without detonation only its static fallback runs, and on the labelled
         corpus that ranked malicious attachments no better than chance (the attachment agent covers the same
-        ground and ranks them correctly)."""
+        ground and ranks them correctly). The threat-intel agent never runs: it carried outside indicator-reputation
+        services, which the platform does not use."""
         run_sandbox = os.environ.get("SOC_PHISHING_SANDBOX", "0").strip().lower() in {"1", "true", "on", "yes"}
-        return {n: fn for n, fn in agents.items() if n != "sandbox_agent" or run_sandbox}
+        return {n: fn for n, fn in agents.items()
+                if n != "threat_intel_agent" and (n != "sandbox_agent" or run_sandbox)}
 
     @classmethod
     def available(cls) -> bool:
@@ -364,8 +340,7 @@ class EngineAnalyzer:
 
     def analyze(self, em: DecomposedEmail, raw: bytes | None = None, context: dict[str, Any] | None = None) -> AnalysisResult:
         """``context`` carries what the platform knows and the engine cannot see from the e-mail alone:
-        ``threat_intel`` (the platform's multi-source verdicts for the e-mail's indicators) and ``behavior`` (the
-        recipient's real history with the sender, department, arrival time)."""
+        ``behavior`` (the recipient's real history with the sender, department, arrival time)."""
         if not hasattr(self, "graph"):
             self._load()
         if self.offline:
@@ -381,8 +356,6 @@ class EngineAnalyzer:
         if context.get("behavior"):
             payload["behavior_context"] = context["behavior"]
         agents = self.active_agents(self.agents)
-        if context.get("threat_intel") is not None:          # the platform's intel instead of an empty local store
-            agents["threat_intel_agent"] = lambda _payload, ti=context["threat_intel"]: platform_threat_intel_result(ti)
         results: list[dict[str, Any]] = []
         missing: list[str] = []
         with ThreadPoolExecutor(max_workers=max(1, len(agents))) as pool:
@@ -424,24 +397,6 @@ class EngineAnalyzer:
                                   r["agent_name"]: r.get("risk_score") for r in results}}, missing_agents=missing)
 
 
-def platform_threat_intel_result(ti: list[dict[str, Any]]) -> dict[str, Any]:
-    """The engine's threat-intel agent result, built from the platform's threat-intel fusion (8 sources, already
-    queried for the e-mail's sender domain, link domains, attachment hashes and origin IP). Malicious indicators
-    score by how many sources agree; suspicious ones score lower; nothing found scores zero."""
-    malicious = [t for t in ti if t.get("verdict") == "malicious"]
-    suspicious = [t for t in ti if t.get("verdict") == "suspicious"]
-    if malicious:
-        risk = min(1.0, 0.7 + 0.1 * max(int(t.get("sources_hit") or 1) for t in malicious))
-    elif suspicious:
-        risk = 0.45
-    else:
-        risk = 0.0
-    indicators = ([f"ti_malicious:{t['type']}:{t['value']} ({t.get('sources_hit', 0)} sources)" for t in malicious][:6] +
-                  [f"ti_suspicious:{t['type']}:{t['value']}" for t in suspicious][:3])
-    return {"agent_name": "threat_intel_agent", "risk_score": round(risk, 4), "confidence": 0.9 if ti else 0.3,
-            "indicators": indicators, "source": "platform_threat_intel"}
-
-
 # How far each model can be trusted, measured on the labelled corpus (scripts/eval_phishing.py --per-model,
 # docs/TEST_REPORT.md): separation of malicious from legitimate mail where the model has something to judge.
 # "corroborating" models may confirm an engine-only verdict on their own; the others may not.
@@ -449,7 +404,6 @@ MODEL_RELIABILITY: dict[str, dict[str, Any]] = {
     "header_agent": {"level": "good", "corroborating": True, "note": "never flagged legitimate mail; misses attacks with clean authentication"},
     "url_agent": {"level": "good", "corroborating": True, "note": "ranked every phishing link above every legitimate one"},
     "attachment_agent": {"level": "fair", "corroborating": True, "note": "ranks attachments correctly but scores many malicious ones low"},
-    "threat_intel_agent": {"level": "good", "corroborating": True, "note": "the platform's multi-source threat intelligence"},
     "content_agent": {"level": "good", "corroborating": False, "note": "text classifier (separation 0.99 on the labelled mail); still reads invoice wording as phishing, so it never confirms an alarm on its own"},
     "user_behavior_agent": {"level": "fair", "corroborating": False, "note": "depends on the recipient's real contact history"},
     "sandbox_agent": {"level": "off", "corroborating": False, "note": "needs an isolated detonation host"},
@@ -505,8 +459,6 @@ class CompositeAnalyzer:
         if self.engine is None:
             return h
         ctx = dict(context or {})
-        if "threat_intel" in h.raw:                          # the heuristic already asked the platform's intel sources
-            ctx.setdefault("threat_intel", h.raw["threat_intel"])
         try:
             e = self.engine.analyze(em, raw, ctx) if ctx else self.engine.analyze(em, raw)
         except Exception as exc:
@@ -528,10 +480,10 @@ class CompositeAnalyzer:
                         if MODEL_RELIABILITY.get(a, {}).get("corroborating") and (sc or 0) >= CORROBORATION_THRESHOLD]
         if e.verdict == "malicious" and h.verdict in {"safe", "spam"} and scores and not corroborated:
             # Only the less reliable models (content, user behaviour) call it malicious and neither the heuristic nor
-            # any reliable model (header, URL, attachment, threat intel) agrees: an analyst decides.
+            # any reliable model (header, URL, attachment) agrees: an analyst decides.
             verdict = "suspicious"
             note = ("only the content / user-behaviour models called this malicious, with no support from the header, "
-                    "URL, attachment or threat-intel models or the rules; sent to an analyst")
+                    "URL or attachment models or the rules; sent to an analyst")
         elif (e.verdict == "malicious" and h.verdict == "safe" and "strong_authentication" in h_names
                 and e.score < 0.85):
             # The engine alone calls a strongly authenticated sender malicious without high confidence, while the
@@ -547,6 +499,6 @@ class CompositeAnalyzer:
                                 mitre=e.mitre or h.mitre, missing_agents=e.missing_agents,
                                 raw={"engine": {"verdict": e.verdict, "score": e.score, **e.raw},
                                      "heuristic": {"verdict": h.verdict, "score": h.score}, "fusion_note": note,
-                                     "corroborated_by": corroborated, "threat_intel": h.raw.get("threat_intel", []),
+                                     "corroborated_by": corroborated,
                                      "model_reliability": {a: MODEL_RELIABILITY[a] for a in scores if a in MODEL_RELIABILITY}})
         return merged

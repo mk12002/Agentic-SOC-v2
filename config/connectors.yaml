@@ -144,16 +144,6 @@ connectors:
       password: "${SERVICENOW_PASSWORD}"   # SECRET - Basic-auth password (optional)
       ticket_table: "${SERVICENOW_TICKET_TABLE}"   # incident | sn_vul_vulnerable_item | custom (optional)
       cmdb_table: "${SERVICENOW_CMDB_TABLE}"   # CMDB CI table (optional)
-  threat_intel:   # Threat intelligence fusion - intel; confidence High
-    enabled: true
-    mode: fake
-    settings:
-      virustotal_api_key: "${THREAT_INTEL_VIRUSTOTAL_API_KEY}"   # SECRET - virustotal API key (optional)
-      abuseipdb_api_key: "${THREAT_INTEL_ABUSEIPDB_API_KEY}"   # SECRET - abuseipdb API key (optional)
-      otx_api_key: "${THREAT_INTEL_OTX_API_KEY}"   # SECRET - otx API key (optional)
-      greynoise_api_key: "${THREAT_INTEL_GREYNOISE_API_KEY}"   # SECRET - greynoise API key (optional)
-      shodan_api_key: "${THREAT_INTEL_SHODAN_API_KEY}"   # SECRET - shodan API key (optional)
-      abusech_auth_key: "${THREAT_INTEL_ABUSECH_AUTH_KEY}"   # SECRET - abuse.ch Auth-Key (URLhaus/ThreatFox/MalwareBazaar) (optional)
   umbrella:   # Cisco Umbrella - dns; confidence Medium-High
     enabled: true
     mode: fake

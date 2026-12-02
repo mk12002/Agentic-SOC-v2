@@ -49,7 +49,7 @@ def test_investigation_builds_consolidated_context(session, world):
     jane = max(svc.cluster(), key=lambda c: c.attributes["alert_count"])
     view = svc.investigate(jane.id)
     dims = set(view["evidence"])
-    assert {"endpoint", "identity", "privileged_access", "dns", "deception", "threat_intel", "email"} <= dims
+    assert {"endpoint", "identity", "privileged_access", "dns", "deception", "email"} <= dims
     assert view["completeness"]["complete"] is True
     assert view["case"]["severity"] == "critical" and view["case"]["verdict"] == "true_positive"
     tech = {m["technique"] for m in view["assessment"]["mitre"]}
@@ -74,6 +74,20 @@ def test_recommendations_are_ranked_gated_and_well_formed(session, world):
     assert all(a["evidence_ids"] or a["action_type"] == "ticket.create" for a in view["actions"])
     assert view["actions"] == sorted(view["actions"], key=lambda a: a["priority"])
     assert view["case"]["status"] == "awaiting_approval"
+
+
+def test_indicators_to_block_are_judged_by_the_organisations_own_tools(session, world):
+    """Outside reputation services were removed: a domain is blocked because Umbrella puts it in a security category,
+    a file because the EDR determines it is malware - and an ordinary destination is never proposed for blocking."""
+    _reg, svc = world
+    jane = max(svc.cluster(), key=lambda c: c.attributes["alert_count"])
+    view = svc.investigate(jane.id)
+    blocks = [a for a in view["actions"] if a["action_type"] in {"dns.block_domain", "indicator.block"}]
+    assert blocks
+    for a in blocks:
+        assert "Umbrella classifies" in a["rationale"] or "is malware" in a["rationale"], a["rationale"]
+    domains = {a["targets"][0]["value"] for a in blocks if a["targets"][0]["indicator_type"] == "domain"}
+    assert "login.micros0ft-helpdesk.com" in domains and "outlook.office365.com" not in domains
 
 
 def test_lead_approves_isolation_and_it_reaches_the_edr(session, world, lead):

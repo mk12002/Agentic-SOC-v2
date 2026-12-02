@@ -401,6 +401,17 @@ def test_the_screen_offers_the_models_and_an_administrator_checks_which_answer(c
     assert sorted(x["requested_model"] for x in calls) == ["gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano"]
 
 
+def test_the_check_can_be_limited_to_the_models_in_use(client):
+    # a provider's list can hold hundreds of models: the screen checks only the ones features use
+    c, tok = client
+    admin = tok(ADMIN.id, "admin")
+    r = c.post("/api/v1/admin/llm/models/check", headers=admin,
+               json={"models": ["gpt-4.1", "not-offered"]}).json()["results"]
+    assert [(x["model"], x["ok"]) for x in r] == [("gpt-4.1", True)]
+    too_many = c.post("/api/v1/admin/llm/models/check", headers=admin, json={"models": ["m"] * 51})
+    assert too_many.status_code in (400, 422)
+
+
 def test_a_used_up_month_raises_one_finding_not_a_daily_one_too(session):
     from soc_platform.core.selfcheck import llm_budget_alert
     from soc_platform.intelligence.models import Insight

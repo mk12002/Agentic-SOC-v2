@@ -78,7 +78,7 @@ CERT-In's expectation of 180 days of logs, which Dome Comply checks per tool) ar
 | Notification webhooks | a finding's title, severity and a link | only if configured | https only; URLs stored as secrets, never shown |
 | Entra ID | sign-in key requests | production | - |
 
-Nothing else leaves: no public intelligence feed is called in NAM's scope, no URL from a message is fetched, and the
+Nothing else leaves: no indicator is sent to an outside reputation service (that connector was removed from the platform), no public intelligence feed is called in NAM's scope, no URL from a message is fetched, and the
 platform sends no telemetry anywhere.
 
 ## 3.8 Personal data under DPDP

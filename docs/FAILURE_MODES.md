@@ -8,6 +8,9 @@ table; the rest is the platform core NAM runs on.
 
 | Failure | Detection | Behaviour | Status |
 |---|---|---|---|
+| **The AI provider refuses the platform's credentials** (expired or revoked service-account token, wrong key) | Calls logged `auth_error`; a *high* finding; an expiry date entered gives a finding three days before and an item on the executive agenda | Every call falls back to the platform's cited text; figures and decisions unchanged; the gateway session is dropped. Enter the new credential and *Test connection*: the finding clears | Handled - `test_llm_integration.py` |
+| **The in-house gateway's SDK is not installed or configured** | *Test connection*: "Gateway SDK installed: not found" with the fix | The platform's own text everywhere | Handled - `test_llm_integration.py` |
+| **A new model version answers badly, or a model in use is being retired** | The check before adoption fails (no citations, an invented figure, not JSON): a finding; a retiring model with nothing newer: a finding before calls fail | The current version stays in use and the check is retried a day later; a version adopted and regretted is rolled back and blocked | Handled - `test_llm_integration.py` |
 | **A NAM tool's API differs from the placeholder** (path, page shape, field names - not yet confirmed for NAM's versions) | `preflight NAME` lists every endpoint still to confirm; `connector.data_quality` warnings | Every path is a `<stream>_path` setting and only `fetch_page` / `_live` change when the vendor's documentation is in hand; the connectors run at stage `fake` until then (CLAUDE.md §0.4b) | Open until each tool is onboarded |
 | **A module lacks a capability** (no switched-on tool provides what it requires, e.g. no DLP tool) | `capabilities --check` exit 1; `GET /api/v1/capabilities` (`ready: false`, the missing capability named) | The module reads nothing for it; optional capabilities missing are listed as reduced features, never errors | Handled - `test_capabilities.py` |
 | **A connector definition file is wrong** (unknown key, bad path, unknown converter, name taken) | `connector definition ... left out` in the log; `connector validate FILE` | That definition is left out; every other connector loads; a definition never replaces a code connector | Handled - `test_declarative.py` |
@@ -50,6 +53,10 @@ table; the rest is the platform core NAM runs on.
 
 | Failure | Detection | Behaviour | Status |
 |---|---|---|---|
+| **A system library is missing** (libzbar for QR decoding, OpenMP, models left as Git LFS pointers) | `/health` (signed in) `degraded`; the red pill in the top bar; Integrations -> Platform capabilities; `config check`; `soc_capability_ok == 0` (alert `SocCapabilityBroken`); a high finding | Analysis continues without that capability and every surface names what is lost and the fix | Handled - `test_platform_capabilities.py` |
+| **A serious case nobody picks up** | *Needs immediate attention* on the Dome Score, Overview and Executive view; `soc_urgent_oldest_wait_minutes` (alert `SocUrgentUnattended` after an hour) | It stays on the strip until taken, decided or acknowledged - it cannot be hidden | Handled - `test_urgent.py` |
+| **A re-baseline approved against weights that changed meanwhile** | Approval refused: "the baseline changed since this was proposed" | Nothing changes; propose again against the baseline in force | Handled - `test_dome_baseline.py` |
+| **The platform process exits on a Windows host** | `logspi-supervisor.log`; `cyberdome.ps1 status` | `run.ps1` restarts it after 5 s, doubling to 5 minutes; Task Scheduler restarts the launcher; a stop ends the whole process tree | Handled - `test_windows_deployment.py` |
 | **A manual DLP or cross-tool run beside the scheduled job** | 409 to the person | Both used to run: the same alerts judged twice, two cases for one person possible. The routes hold the job's lease now | **fixed** (round 39) - `test_pentest_nam.py` |
 | **Two leads decide the same thing at once** (weights, catalogue, reportability, rule change, promotion) | the loser gets 400 "decided by someone else" | Both used to succeed: two approval events, and a reportability decision whose clocks restarted. Every transition is exactly-once now | **fixed** (round 39) |
 | **The model answers a DLP decision without a valid citation, with a word outside the vocabulary, or obeys text in the message** | `ai_decisions` (discarded, with the reason) | Falls back to the computed path; the AI can close only where the computed disposition agrees and never what is on the never-automatic list | Handled - `test_dlp.py` |
@@ -119,6 +126,9 @@ table; the rest is the platform core NAM runs on.
 - **Infrastructure not yet deployed for real:** the Kubernetes overlays render and are tested as YAML, and the
   Compose production stack was run end to end on the platform core; a first deployment in NAM's environment (or an
   Indian cloud region) and the failover drill (HIGH_AVAILABILITY.md section 7) prove the rest.
+- **Windows Server not yet run in NAM's environment:** the Windows package is tested on Windows 11 and in CI on
+  GitHub's Windows Server runner; the scheduled task, IIS + ARR and a local PostgreSQL service are first exercised on
+  NAM's server image (`cyberdome.ps1 status` after a reboot is the check).
 - **Real volumes:** the NAM jobs have not been measured at NAM's alert volume; measure alerts per day, the share
   reaching the model and cost per alert in Phase 1 (`scripts/measure_llm_usage.py`, `scripts/measure_scale.py`).
 - **Accuracy on NAM's data:** the AI's agreement with NAM's analysts is measured in shadow mode from the first week;

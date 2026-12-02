@@ -134,7 +134,10 @@ class WeightsStore:
                 "change": None if cur["score"] is None or prop["score"] is None else prop["score"] - cur["score"],
                 "document": new}
 
-    def propose(self, by: Principal, doc: Any, reason: str) -> PostureWeights:
+    def propose(self, by: Principal, doc: Any, reason: str, *, baseline: dict[str, Any] | None = None) -> PostureWeights:
+        """Propose a change of the document. Once a baseline is fixed this is a re-baseline (``dome_baseline``):
+        ``baseline`` carries its mode, inputs and impact analysis; the version it was proposed against is kept, so an
+        approval after another baseline change is refused."""
         if by.is_service or not (by.can(Perm.APPROVE_POLICY) or by.can(Perm.PROPOSE_POLICY)) or not by.in_domain("*"):
             raise PermissionError("a lead or automation admin with all-domain scope proposes the Dome Score weights")
         if not str(reason or "").strip():
@@ -144,8 +147,13 @@ class WeightsStore:
         pv = self.preview(doc)
         if pv["document"] == self.active()[0]:
             raise ValueError("the proposed weights are the ones in force")
+        from soc_platform.intelligence.dome_baseline import BaselineStore
+
+        cur = BaselineStore(self.s).current_row()
+        base = {"mode": "manual", **(baseline or {}), "from_version": cur.version if cur else None}
         row = PostureWeights(status="proposed", document=pv["document"], reason=reason.strip()[:2000], proposed_by=by.id,
-                             proposed_at=utcnow(), preview={k: pv[k] for k in ("current", "proposed", "change")})
+                             proposed_at=utcnow(), preview={**{k: pv[k] for k in ("current", "proposed", "change")},
+                                                            "baseline": base})
         self.s.add(row)
         self.s.flush()
         self.audit.append(actor_type="human", actor_id=by.id, event_type="posture.weights_proposed",
@@ -167,6 +175,9 @@ class WeightsStore:
             raise ValueError(f"version {row.id} is {row.status}, not waiting for approval")
         if same_person(by.id, row.proposed_by):
             raise PermissionError("a second person approves: the proposer cannot approve their own weights")
+        from soc_platform.intelligence.dome_baseline import check_still_current, on_weights_approved
+
+        check_still_current(self.s, row)
         old = self._active_row()
         if not claim(self.s, row, ("proposed",), status="active", decided_by=by.id, decided_at=utcnow(),
                      note=str(note or "")[:2000]):
@@ -176,6 +187,7 @@ class WeightsStore:
         if old is not None:
             self.s.refresh(old)
         self.s.flush()
+        on_weights_approved(self.s, row, by)           # an approved document is the next baseline version
         self.audit.append(actor_type="human", actor_id=by.id, event_type="posture.weights_approved",
                           subject_type="posture_weights", subject_id=str(row.id),
                           payload={"document": row.document, "replaces": old.id if old else None, "note": row.note})

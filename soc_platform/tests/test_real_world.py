@@ -40,8 +40,6 @@ def _registry(transform) -> ConnectorRegistry:
         t = FixtureTransport(transform(routes), name)
         conn = reg.get(name)
         conn.http = t
-        if hasattr(conn, "transports"):                 # threat-intel fusion: one transport per source
-            conn.transports = {k: t for k in conn.transports}
     return reg
 
 

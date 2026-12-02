@@ -11,7 +11,9 @@ picture:
 | **Dome Graph** | Checks every device of the AD baseline against each control (EDR agent, DLP agent reporting, disk encryption) and ranks the gaps by the personal data at stake |
 | **Dome Agents** | Triages DLP incidents on structured facts with a published decision table; an AI investigator runs read-only look-ups; the AI's own decision is stored beside the analyst's and earns authority per decision type (shadow → recommend → decide), never on text an insider wrote; DLP rule changes and classification-quality findings (OCR, EDM, fingerprints) proposed, approved by a second lead, made by an engineer |
 | **Cross-tool cases** | One case per person when two or more tools agree (risky sign-in, data leaving, a control off, an endpoint alert, a privileged account); severity from how many agree; containment always needs two people |
-| **Dome Score** | One posture score from a published formula with weights the CISO agrees (two leads approve a change); what would raise it most and why it moved, from its own factors; a monthly board deck and a weekly CISO brief |
+| **Dome Score** | One posture score from a published formula; its weights fixed once as a baseline (by hand or from a published formula a lead confirms; the AI challenges in words, never sets a value), changed only by a re-baseline a second lead approves; history recalculated, archive kept as reported; what would raise it most and why it moved; a monthly board deck and a weekly CISO brief |
+| **Executive view** | The CISO's own screen (a read-only role): headline figures against the period before, what needs a decision by real due date in the CISO's day, every section, a brief that cites only the figures |
+| **Needs immediate attention** | Recent serious cases nobody has taken - incidents, cross-tool and DLP cases - with why each is urgent, at the top of the home screen; decided by fixed rules, never the model |
 | **Dome Comply** | SEBI CSCRF, DPDP and CERT-In control areas mapped to computed evidence (never "compliant"); a breach assessment for every personal-data incident, a person's reportability decision, deadlines from the catalogue, an AI draft; the audit pack |
 | **Pilot scorecard** | The pilot's KPIs against NAM's own baseline and the targets NAM sets |
 
@@ -56,12 +58,14 @@ the override. Kubernetes (HA, Azure and on-premises overlays): `deploy/kubernete
 
 | Group | Screens |
 |---|---|
-| Operate | Dome Score (CISO view) · Pilot scorecard · Intelligence · Cases · Approvals |
+| Command | Executive view (CISO) · Dome Score (CISO view) · Dome Score weights · Pilot scorecard |
+| Dome Agents | Intelligence · Cases · Approvals · Tuning · Automation policy · AI usage (budgets, AI integration, model versions) |
 | Domains | Data protection |
-| Insight | Dome Graph · coverage · Dome Connect · changes |
-| Govern | Dome Comply · Watch lists · Tuning · Integrations · Automation policy · AI usage · Reports · Access · Audit log |
+| Dome Graph | Coverage and tool health · Watch lists |
+| Dome Connect | Integrations · Configuration changes |
+| Dome Comply | Dome Comply · Reports · Audit log · Access |
 
-Light and dark themes; a side menu that folds to icons; every screen checked at five widths and for accessibility.
+An *Ask CyberDome* chat panel on every page; light and dark themes; a side menu that folds to icons; every screen checked at five widths and for accessibility.
 Screenshots: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Connecting NAM's tools
@@ -79,9 +83,9 @@ confirm with NAM: [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md) and [docs
 | Control | Summary |
 |---|---|
 | Identity | Entra ID SSO; step-up MFA for every decision; service-account keys that can never approve; sealed break-glass; revocation |
-| Authorisation | roles (analyst, lead, admin, automation admin, auditor) + data scope (dlp, incident, all) + separation of duties everywhere |
-| Decisions | containment four-eyes always (engine-enforced); weights, catalogue, rule changes and AI promotions by two leads; reportability by a person; exactly-once approvals |
-| AI | facts not text; close only where the computed disposition agrees; never-automatic list; citations required; every AI decision recorded; model in NAM's environment or an Indian region, pseudonymised prompts, budgets |
+| Authorisation | roles (analyst, lead, admin, automation admin, auditor, CISO - reads everything, changes nothing) + data scope (dlp, incident, all) + separation of duties everywhere |
+| Decisions | containment four-eyes always (engine-enforced); the Dome Score baseline by one lead, re-baselines, catalogue, rule changes and AI promotions by two leads; reportability by a person; exactly-once approvals |
+| AI | facts not text; close only where the computed disposition agrees; never-automatic list; citations required; every AI decision recorded; model in NAM's environment or an Indian region, chosen in the console with sealed write-only credentials, no hard-coded model version, pseudonymised prompts, budgets; no outside indicator-reputation service |
 | Data | stored files encrypted (Fernet, rotation); TLS everywhere; retention with legal hold; residency in India |
 | Audit | append-only hash-chained audit log, verified hourly, anchored; exports; audit pack |
 | Testing | NAM penetration test (round 39), the inherited attack suite, route sweeps, browser XSS probe, bandit, pip-audit, Trivy |
@@ -118,15 +122,15 @@ soc_platform/
   core/          schema, context store, entity + identity resolution, controls, decisions (earned autonomy), policy,
                  actions, audit, auth, access, scope, crypto, retention, cases
   connectors/    SDK (rate limits, backoff, checkpoints), registry, tools/ (NAM's tools in _paged.py style + the core's)
-  llm/           governed LLM gateway (usage policy, redaction, grounding)
+  llm/           governed LLM gateway (usage policy, redaction, grounding), console integration, model lines
   domains/       dlp/ (triage, investigator, rule changes) · incident/ (+ the inherited modules, off in the NAM scope)
-  intelligence/  posture, posture_weights, ciso, crosstool, control_coverage, tool_health, config_snapshots, risk, correlation
+  intelligence/  posture, posture_weights, dome_score, dome_baseline, ciso, crosstool, control_coverage, tool_health, config_snapshots, risk, correlation
   reporting/     regimes (Dome Comply), breach, pilot, report builder (docx / pptx)
-  api/           FastAPI service, console (static/)
+  api/           FastAPI service, executive view, urgent strip, console (static/)
   jobs.py        durable scheduled jobs
   fixtures/      vendor-shaped fixture data for every connector
   tests/         the test suite
-config/   deploy/   scripts/   docs/
+config/   deploy/ (Docker, Compose, Kubernetes, Azure, windows/)   scripts/   docs/
 ```
 
 ## Third-party data

@@ -86,10 +86,11 @@ def cmd_demo() -> None:
     analyst = Principal(f"demo.analyst@{org[0]}", "Demo Analyst", frozenset({Role.ANALYST}))
     with _db().session() as s:
         from soc_platform.llm.gateway import LLMGateway
+        from soc_platform.llm.integration import configured
 
         # with an approved model configured the demo cases get its written explanation, as the scheduled jobs give
         # theirs: verdicts, scores and actions are computed first and are identical either way
-        gw = LLMGateway(s, st) if st.llm_provider != "none" else None
+        gw = LLMGateway(s, st) if configured(s, st) else None
         # the device and people baseline first, as the scheduler's first job does: hosts later events name resolve onto it
         from soc_platform.domains.dlp.service import DlpService
 
@@ -378,9 +379,10 @@ def _store_session():
     from sqlalchemy.exc import SQLAlchemyError
 
     try:
-        db = _db()
-        db.create_all()
-        return db.session()
+        # get_database() creates the schema, or with SOC_SCHEMA_MANAGE=0 (a runtime role without DDL rights) only
+        # checks it: a second create_all() here failed as that role and the check silently ignored the console's
+        # configuration versions
+        return _db().session()
     except SQLAlchemyError as exc:
         print(f"note: database not reachable ({type(exc).__name__}); using config/connectors.yaml alone", file=sys.stderr)
         return None
@@ -421,6 +423,12 @@ def cmd_config(*args: str) -> None:
             print(pr)
         print(f"{sum(p.level == 'error' for p in env_problems)} error(s), "
               f"{sum(p.level == 'warning' for p in env_problems)} warning(s) in the settings (environment)")
+        from soc_platform.core import capabilities
+
+        bad = capabilities.broken()                  # installed but cannot load: the platform runs without it
+        for c in bad:
+            print(f"WARNING capability {c['name']}: {c['detail']} - impact: {c['impact']} - fix: {c['fix']}")
+        print(f"{len(bad)} platform capability problem(s) on this host")
     ctx = _store_session()
     if a.action == "check":
         doc, problems = load_file(a.file)
@@ -661,8 +669,7 @@ def cmd_blobs(*args: str) -> None:
     m.add_argument("--delete-files", action="store_true", help="remove each file once its row is committed")
     sub.add_parser("reencrypt", help="seal legacy plaintext and re-encrypt every blob under the newest data key")
     a = ap.parse_args(list(args))
-    db = _db()
-    db.create_all()
+    db = _db()                       # schema created or (runtime role) checked by get_database()
     with db.session() as s:
         if a.action == "check":
             out = check_references(s, sample=a.sample)

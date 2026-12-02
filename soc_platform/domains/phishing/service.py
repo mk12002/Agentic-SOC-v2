@@ -106,12 +106,11 @@ class PhishingService:
         self.store = ContextStore(session)
         self.audit = AuditLog(session)
         self.org_domains = [d.lower() for d in (org_domains or [])]
-        ti = registry.get("threat_intel") if "threat_intel" in registry.enabled_names() else None
         from soc_platform.domains.phishing.supplier import load_suppliers
 
         partners = [d for sup in load_suppliers(override=(getattr(registry, "lists", None) or {}).get("suppliers"))
                     for d in sup.domains]
-        heuristic = HeuristicAnalyzer(org_domains=self.org_domains, threat_intel=ti, partner_domains=partners)
+        heuristic = HeuristicAnalyzer(org_domains=self.org_domains, partner_domains=partners)
         self.analyzer = CompositeAnalyzer(heuristic, EngineAnalyzer() if use_engine else None)
         self.auto_close = auto_close or tuned_auto_close(session)
         if raw_dir is None:                                  # the configured store (SOC_RAW_PAYLOAD_DIR), like the API
@@ -432,7 +431,7 @@ class PhishingService:
                 continue
             tgt = [{"type": "indicator", "id": d, "value": d, "indicator_type": "domain"}]
             recs.append(Recommendation("dns.block_domain", tgt, f"Block phishing domain {d} at Umbrella.",
-                                       cite("phishing.url", "phishing.threat_intel", "umbrella"),
+                                       cite("phishing.url", "umbrella"),
                                        expected_impact="Stops further clicks resolving", blast_radius="1 domain",
                                        priority=20))
             recs.append(Recommendation("indicator.block", tgt, f"Block {d} on endpoints (Defender indicator).",

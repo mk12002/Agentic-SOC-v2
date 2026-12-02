@@ -191,41 +191,14 @@ class Settings(BaseSettings):
     )
 
     # --- Threat Intelligence API Keys ---
-    virustotal_api_key: str | None = Field(
-        default=None, description="VirusTotal API key"
-    )
     google_safe_browsing_api_key: str | None = Field(
         default=None, description="Google Safe Browsing API key"
-    )
-    otx_api_key: str | None = Field(
-        default=None, description="AlienVault OTX API key"
-    )
-    abuseipdb_api_key: str | None = Field(
-        default=None, description="AbuseIPDB API key"
-    )
-    enable_virustotal_url_lookup: bool = Field(
-        default=False, description="Enable VirusTotal URL lookups in URL agent"
     )
     enable_google_safe_browsing_lookup: bool = Field(
         default=False, description="Enable Google Safe Browsing URL lookups"
     )
     enable_openphish_lookup: bool = Field(
         default=False, description="Enable OpenPhish feed URL lookups"
-    )
-    enable_urlhaus_lookup: bool = Field(
-        default=False, description="Enable URLhaus URL lookups"
-    )
-    enable_otx_lookup: bool = Field(
-        default=False, description="Enable AlienVault OTX IOC lookups"
-    )
-    enable_abuseipdb_lookup: bool = Field(
-        default=False, description="Enable AbuseIPDB IP reputation lookups"
-    )
-    enable_malwarebazaar_lookup: bool = Field(
-        default=False, description="Enable MalwareBazaar hash lookups"
-    )
-    enable_virustotal_hash_lookup: bool = Field(
-        default=False, description="Enable VirusTotal hash lookups in threat intel"
     )
     external_lookup_timeout_seconds: float = Field(
         default=6.0, description="Timeout in seconds for external intel API calls"
@@ -243,23 +216,8 @@ class Settings(BaseSettings):
     openphish_cache_ttl_seconds: int = Field(
         default=900, description="OpenPhish feed cache TTL in seconds"
     )
-    urlhaus_api_url: str = Field(
-        default="https://urlhaus-api.abuse.ch/v1/url/", description="URLhaus API endpoint"
-    )
-    otx_api_base_url: str = Field(
-        default="https://otx.alienvault.com", description="AlienVault OTX API base URL"
-    )
-    abuseipdb_api_url: str = Field(
-        default="https://api.abuseipdb.com/api/v2/check", description="AbuseIPDB check endpoint"
-    )
-    malwarebazaar_api_url: str = Field(
-        default="https://mb-api.abuse.ch/api/v1/", description="MalwareBazaar API endpoint"
-    )
     urlscan_api_key: str | None = Field(
         default=None, description="URLScan.io API key"
-    )
-    shodan_api_key: str | None = Field(
-        default=None, description="Shodan API key"
     )
 
     threat_intel_harvest_timeout_seconds: float = Field(
@@ -267,12 +225,6 @@ class Settings(BaseSettings):
     )
     enable_external_feed_harvesting: bool = Field(
         default=True, description="Enable API-based IOC harvesting from external providers"
-    )
-    abuseipdb_blacklist_url: str = Field(
-        default="https://api.abuseipdb.com/api/v2/blacklist", description="AbuseIPDB blacklist endpoint"
-    )
-    urlhaus_recent_csv_url: str = Field(
-        default="https://urlhaus.abuse.ch/downloads/csv_recent/", description="URLhaus recent CSV feed"
     )
 
     # --- Model Paths ---

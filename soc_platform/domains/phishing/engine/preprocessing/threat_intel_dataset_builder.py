@@ -86,21 +86,9 @@ def ingest_ips() -> pd.DataFrame:
 
 
 def ingest_urls() -> pd.DataFrame:
-    """Ingest URLhaus and generic malicious URLs."""
+    """Ingest generic malicious URLs."""
     frames = []
     
-    urlhaus_path = DATASET_DIR / "urls" / "urlhaus_urls.csv"
-    if urlhaus_path.exists():
-        try:
-            # URLhaus uses comment='#' and has specific columns
-            df_uh = pd.read_csv(urlhaus_path, comment='#')
-            col = 'url' if 'url' in df_uh.columns else df_uh.columns[0]
-            std_uh = create_base_ioc_df(df_uh, ioc_col=col, ioc_type="url", feed_source="urlhaus", default_reliability=0.95)
-            std_uh["threat_type"] = "malware_download"
-            frames.append(std_uh)
-        except Exception as e:
-            logger.error(f"Failed to parse URLhaus: {e}")
-
     mal_urls_path = DATASET_DIR / "urls" / "malicious_urls.csv"
     if mal_urls_path.exists():
         df_urls = pd.read_csv(mal_urls_path)

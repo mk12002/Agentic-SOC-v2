@@ -1,5 +1,5 @@
 // Browser tour: drives the real console in Chrome/Edge against a running server, loads the sample estate through
-// the API, visits every screen (3 roles, light + dark), audits layout at 1440/1280/1024/768 px, runs an axe-core
+// the API, visits every screen (3 roles, light + dark), audits layout at 1440/1280/1024/768/390 px, runs an axe-core
 // accessibility scan (WCAG 2.1 A/AA) on every screen in both themes, saves screenshots.
 //   npm install            (once, in this folder; uses the installed Chrome/Edge - no browser download)
 //   SOC_BASE=http://127.0.0.1:8765 node tour.js
@@ -46,7 +46,7 @@ async function settle(page) {
 }
 const AUDIT = () => {
   const out = [], vw = document.documentElement.clientWidth;
-  const desc = el => `${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''} "${(el.textContent || '').trim().slice(0, 40)}"`;
+  const desc = el => `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''} "${(el.textContent || '').trim().slice(0, 40)}"`;
   const inScroller = el => { for (let p = el.parentElement; p; p = p.parentElement) { const o = getComputedStyle(p).overflowX; if (o === 'auto' || o === 'scroll') return true; } return false; };
   for (const el of document.querySelectorAll('body *')) {
     if (el.closest('svg') || el.closest('#toast')) continue;
@@ -259,6 +259,32 @@ async function visit(page, hash, name, full = true) {
   same('overview', 'Awaiting approval', k['Awaiting approval'], ov.actions.pending_approval);
   same('overview', 'Open insights', k['Open insights'], ov.insights.open);
   same('overview', 'Open vulnerabilities', k['Open vulnerabilities'], ov.vulnerability.open_findings);
+  const dome = await call(lead, 'GET', '/api/v1/dome-score');
+  same('overview', 'Dome Score', k['Dome Score'], dome.score == null ? '–' : dome.score);
+  await page.goto(`${BASE}/#/dome-score`); await settle(page);
+  same('dome score', 'ring', (await page.textContent('.dome-ring .num')).trim(), dome.score == null ? '–' : dome.score);
+  const shown = await page.$$eval('#main table tbody tr', rs => rs.map(r => r.querySelector('.score').textContent.trim()));
+  same('dome score', 'pillar scores', shown.join(','), dome.pillars.map(p => p.score == null ? '–' : p.score).join(','));
+  // a weight moved on screen is previewed by the server, and nothing is saved
+  const only = Object.fromEntries(dome.pillars.map(p => [p.key, p.key === 'vulnerability' ? 30 : 5]));   // the sliders' 5-30 range
+  for (const [key, v] of Object.entries(only)) await page.fill(`#dn-${key}`, String(v));
+  await page.waitForFunction(() => /not saved/.test(document.getElementById('dome-preview').textContent), null, {timeout: 15000}).catch(() => {});
+  const pv = await call(lead, 'POST', '/api/v1/dome-score/preview', {weights: only});
+  same('dome score', 'preview', (await page.textContent('#dome-preview b')).trim(), pv.score == null ? '–' : pv.score);
+  await shot(page, '41-dome-score-preview');
+  same('dome score', 'weights after a preview', JSON.stringify((await call(lead, 'GET', '/api/v1/dome-score')).weights), JSON.stringify(dome.weights));
+  // the menu retracts to a rail of icons from its own button, stays so after a reload, and expands again
+  await page.click('#nav-toggle'); await page.waitForTimeout(400);
+  const rail = await page.evaluate(() => ({w: document.querySelector('.sidebar').getBoundingClientRect().width,
+    labels: [...document.querySelectorAll('.nav-label')].some(l => l.getBoundingClientRect().width > 0),
+    expanded: document.getElementById('nav-toggle').getAttribute('aria-expanded')}));
+  if (rail.w > 72 || rail.labels || rail.expanded !== 'false') problems.push(`menu did not collapse: ${JSON.stringify(rail)}`);
+  await page.reload(); await settle(page);
+  if (!(await page.$('.shell.nav-collapsed'))) problems.push('the collapsed menu was not remembered after a reload');
+  await shot(page, '42-menu-collapsed', false); await axe(page, 'collapsed menu');
+  await page.click('#nav-toggle'); await page.waitForTimeout(400);
+  if (await page.$('.shell.nav-collapsed') || (await page.evaluate(() => document.querySelector('.sidebar').getBoundingClientRect().width)) < 200)
+    problems.push('menu did not expand again');
   const asum = await call(lead, 'GET', '/api/v1/actions/summary?status=recommended,pending_approval');
   same('sidebar', 'Approvals badge', (await page.textContent('#nav-approvals')).trim(), asum.total);
   await page.goto(`${BASE}/#/approvals`); await settle(page);
@@ -315,6 +341,12 @@ async function visit(page, hash, name, full = true) {
   await shot(page, '18-access');
   await visit(page, 'ai-usage', '33-ai-usage');
   if (!(await page.$('[data-fn="saveLlmPolicy"]'))) problems.push('admin cannot save AI usage limits');
+  // AI integration: the provider and its write-only credentials, and the model versions each chosen model follows
+  if (!(await page.$('#ai-prov'))) problems.push('AI integration: no provider choice for the administrator');
+  if (!/Model versions/.test(await page.textContent('#main'))) problems.push('AI integration: no model versions card');
+  await page.selectOption('#ai-prov', 'enterprise_gateway');
+  if (!(await page.$('#ai-s-auth_token')) || !(await page.$('#ai-s-session_token'))) problems.push('AI integration: the gateway asks for no auth / session token');
+  if ((await page.getAttribute('#ai-s-auth_token', 'type')) !== 'password') problems.push('AI integration: a token field shows what is typed');
   await page.goto(`${BASE}/#/integrations`); await settle(page);
   if (await page.$('[data-fn="notifyTest"]')) {
     await page.click('[data-fn="notifyTest"]'); await page.waitForTimeout(1500);
@@ -333,6 +365,35 @@ async function visit(page, hash, name, full = true) {
   await page.click('[data-fn="proposeConfig"]'); await page.waitForTimeout(1500); await settle(page);
   if (!(await page.textContent('#main')).includes('awaiting approval')) problems.push('proposed change not listed for approval');
   await shot(page, '32-change-awaiting-approval', false);
+  // the executive view is the CISO's alone: not in an admin's menu (nor a lead's, checked below)
+  if (await page.$('.nav-item[data-nav="executive"]')) problems.push('the admin is offered the executive view');
+  // CISO: lands on the executive view without asking for it, sees the same figures as the API, and can change nothing
+  // switching user from the admin's page: sign-out clears it, so the CISO lands on the executive view
+  await page.click('.user'); await page.click('[data-fn="signOut"]'); await page.waitForSelector('#si-user');
+  await page.fill('#si-user', `cleo@${EST.org}`); await page.selectOption('#si-role', 'ciso');
+  await page.click('[data-fn="signIn"]'); await page.waitForSelector('.sidebar'); await settle(page);
+  if (!/Executive view/.test(await page.textContent('#main h1'))) problems.push('CISO did not land on the executive view');
+  const cisoMenu = await page.$$eval('.nav-item', xs => xs.map(x => x.dataset.nav).join(','));
+  if (cisoMenu !== 'executive,dome-score,reports') problems.push(`CISO menu should be the essentials only, got: ${cisoMenu}`);
+  await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });   // an earlier step's message
+  await shot(page, '43-executive');
+  const ex = await page.evaluate(async () => {
+    const r = await fetch('/api/v1/executive?days=30&tz_offset_minutes=' + (-new Date().getTimezoneOffset()),
+      {headers: {Authorization: 'Bearer ' + sessionStorage.getItem('soc_token')}});
+    const v = await r.json();
+    return {tiles: v.headline.map(h => h.value == null ? '–' : Number(h.value).toLocaleString() + (h.unit || '')),
+            shown: [...document.querySelectorAll('.exec-kpi .value')].map(x => x.textContent.trim()),
+            counts: Object.values(v.agenda.counts).map(String),
+            tabs: [...document.querySelectorAll('[data-fn="execBucket"] .muted')].map(x => x.textContent.trim())};
+  });
+  same('executive', 'headline figures', ex.shown.join(' | '), ex.tiles.join(' | '));
+  same('executive', 'agenda counts', ex.tabs.join(','), ex.counts.join(','));
+  await page.$eval('.exec-more', d => { d.open = true; });                 // the detail cards, audited open
+  await audit(page, 'executive view (CISO), more detail open');
+  await axe(page, 'executive view (CISO)');
+  await page.goto(`${BASE}/#/approvals`); await settle(page);
+  if (await page.$('[data-fn="act"], [data-fn="approveBundle"]')) problems.push('CISO is offered an approval button');
+
   // auditor: compliance pack
   await page.click('.user'); await page.click('[data-fn="signOut"]'); await page.waitForSelector('#si-user');
   await page.fill('#si-user', `audrey@${EST.org}`); await page.selectOption('#si-role', 'auditor');
@@ -370,25 +431,24 @@ async function visit(page, hash, name, full = true) {
     console.log('stored-XSS probe checked');
   }
 
-  // phishing-only analyst: the Data scope field on the sign-in form really limits what they see
+  // an analyst signs in without choosing a domain and sees phishing, incident and vulnerability cases alike
+  // (domain scoping stays available through Entra app roles and access grants - covered by the API tests)
   await page.click('.user'); await page.click('[data-fn="signOut"]'); await page.waitForSelector('#si-user');
-  await page.fill('#si-user', `pia@${EST.org}`); await page.selectOption('#si-role', 'analyst');
-  await page.selectOption('#si-scope', 'phishing');
+  if (await page.$('#si-scope')) problems.push('sign-in form still offers a per-domain data scope');
+  await page.fill('#si-user', `ann@${EST.org}`); await page.selectOption('#si-role', 'analyst');
   await page.click('[data-fn="signIn"]'); await page.waitForSelector('.sidebar');
   const nav = await page.$$eval('[data-nav]', as => as.map(a => a.dataset.nav));
-  if (nav.includes('vulnerabilities') || nav.includes('shadow-it') || !nav.includes('phishing')) problems.push('scoped sign-in: menu not limited - ' + nav.join(','));
-  const scopedCases = await page.evaluate(async () => (await (await fetch('/api/v1/cases', {headers: {Authorization: 'Bearer ' + sessionStorage.getItem('soc_token')}})).json()).map(c => c.domain));
-  if (scopedCases.some(d => d !== 'phishing')) problems.push('scoped sign-in: non-phishing cases listed');
-  for (const r of ['intelligence', 'vulnerabilities', 'shadow-it']) {      // typed-in addresses outside the scope
-    await page.goto(`${BASE}/#/${r}`); await settle(page);
-    if (!(await page.textContent('#main')).includes('outside your data scope') && !(await page.textContent('#main')).includes('needs all-domain access'))
-      problems.push(`scoped sign-in: ${r} did not explain the scope`);
-  }
+  if (!nav.includes('phishing') || !nav.includes('vulnerabilities')) problems.push('analyst sign-in: menu misses a domain - ' + nav.join(','));
+  const analystCases = await page.evaluate(async () => (await (await fetch('/api/v1/cases', {headers: {Authorization: 'Bearer ' + sessionStorage.getItem('soc_token')}})).json()).map(c => c.domain));
+  for (const d of ['phishing', 'incident']) if (!analystCases.includes(d)) problems.push(`analyst sign-in: no ${d} cases listed`);
 
   // ---------- layout audit at narrower widths, every screen, both themes
   await page.click('.user'); await page.click('[data-fn="signOut"]'); await page.waitForSelector('#si-user');
   await page.fill('#si-user', EST.lead); await page.selectOption('#si-role', 'lead');
   await page.click('[data-fn="signIn"]'); await page.waitForSelector('.sidebar');
+  if (await page.$('.nav-item[data-nav="executive"]')) problems.push('a lead is offered the executive view');
+  await settle(page);                                   // a new user starts on their own landing page, not the last one's
+  if (!/^Overview/.test((await page.textContent('#main h1')).trim())) problems.push(`after switching user the lead did not land on the overview (${await page.evaluate(() => location.hash)})`);
   // ---------- tuning: a request in words becomes a draft rule and its preview (nothing is stored)
   await page.goto(`${BASE}/#/tuning`); await settle(page);
   await page.fill('#tune-req', 'Red-team exercise on lab-* hosts for the next 5 days');
@@ -400,22 +460,29 @@ async function visit(page, hash, name, full = true) {
   await page.click('[data-fn="tunePreview"]'); await page.waitForSelector('#tune-pv .callout');
   await page.evaluate(() => window.scrollTo(0, 0)); await shot(page, '38-tuning-vuln-priority'); await axe(page, 'tuning vulnerability priority preview');
   if (!/open findings/i.test(await page.textContent('#tune-pv'))) problems.push('tuning: the vulnerability preview does not count the open findings');
-  const routes = ['overview', 'intelligence', 'cases', `cases/${phishCase.id}`, `cases/${incCase.id}`, `entity/${jane.id}`, 'approvals',
+  const routes = ['executive', 'overview', 'dome-score', 'intelligence', 'cases', `cases/${phishCase.id}`, `cases/${incCase.id}`, `entity/${jane.id}`, 'approvals',
     `story/${phishCase.id}`, 'phishing', 'suppliers', 'vulnerabilities', 'cloud', 'coverage', 'shadow-it', 'integrations', 'policy', 'ai-usage', 'reports', 'access', 'audit',
     'watchlists', 'tuning', `search/${encodeURIComponent(term)}`];
-  for (const [w, theme] of [[1280, 'light'], [1280, 'dark'], [1024, 'light'], [1024, 'dark'], [768, 'light']]) {
+  // 390 px is a phone: tables scroll sideways there, so axe also runs at that width (a scroll region must be focusable)
+  for (const [w, theme] of [[1280, 'light'], [1280, 'dark'], [1024, 'light'], [1024, 'dark'], [768, 'light'], [390, 'light']]) {
     await page.setViewportSize({width: w, height: 900});
     await page.evaluate(t => { document.documentElement.setAttribute('data-theme', t); }, theme);
     for (const r of routes) { await page.goto(`${BASE}/#/${r}`); await settle(page); await audit(page, `${w}px ${theme} ${r}`);
-      if (w === 1280) await axe(page, `${theme} ${r}`);
-      const ov = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-      if (ov > 2) problems.push(`${w}px ${r}: page overflow ${ov}px`); }
+      if (w === 1280 || w === 390) await axe(page, `${w}px ${theme} ${r}`);
+      const ov = await page.evaluate(() => {   // how far the page scrolls sideways, and the element reaching furthest
+        let worst = null, right = window.innerWidth;
+        const scrolled = el => { for (let q = el.parentElement; q; q = q.parentElement) { const o = getComputedStyle(q).overflowX; if (o === 'auto' || o === 'scroll') return true; } return false; };
+        for (const el of document.querySelectorAll('body *')) { if (scrolled(el)) continue; const x = el.getBoundingClientRect().right; if (x > right + 1) { right = x; worst = el; } }
+        const name = worst ? `${worst.tagName.toLowerCase()}${worst.id ? '#' + worst.id : ''}.${String(worst.className || '').trim().split(/\s+/).join('.')}` : '';
+        return [document.documentElement.scrollWidth - window.innerWidth, name];
+      });
+      if (ov[0] > 2) problems.push(`${w}px ${r}: page overflow ${ov[0]}px (${ov[1]})`); }
     console.log('audited', w, theme, routes.length, 'screens');
   }
   await browser.close();
   if (a11yNotes.length) console.log('\nACCESSIBILITY NOTES (moderate/minor):\n - ' + [...new Set(a11yNotes)].join('\n - '));
   console.log('\nPROBLEMS:', problems.length ? '\n - ' + problems.join('\n - ') : 'none');
   fs.writeFileSync(path.join(OUT, 'tour-result.json'), JSON.stringify({problems,
-    screenshots: fs.readdirSync(OUT).filter(f => f.endsWith('.png')).length, audited_widths: [1440, 1280, 1024, 768], a11y_notes: [...new Set(a11yNotes)], llm: llmOn}, null, 1));
+    screenshots: fs.readdirSync(OUT).filter(f => f.endsWith('.png')).length, audited_widths: [1440, 1280, 1024, 768, 390], a11y_notes: [...new Set(a11yNotes)], llm: llmOn}, null, 1));
   process.exit(problems.length ? 1 : 0);
 })().catch(e => { console.error('CRASH', e); console.log('PROBLEMS so far:', problems); process.exit(2); });

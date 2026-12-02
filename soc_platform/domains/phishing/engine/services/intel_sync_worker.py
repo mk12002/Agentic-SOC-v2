@@ -1,6 +1,6 @@
 """
 Pro-active Threat Intelligence Sync Worker.
-Periodically harvests IOCs from external feeds (URLHaus, OpenPhish, etc.)
+Periodically harvests IOCs from the enabled feeds (OpenPhish)
 and updates the local SQLite store independently of email analysis traffic.
 """
 

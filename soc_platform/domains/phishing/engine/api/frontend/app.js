@@ -91,7 +91,7 @@ const AgentUI = (() => {
     url_agent: "Evaluates URL risk using lexical heuristics, ML model scoring, and optional reputation provider lookups.",
     attachment_agent: "Static metadata and signature inspection of email attachments without executing files.",
     sandbox_agent: "Dynamic behavioral analysis via detonation pipeline with executor-mode support and safe fallback paths.",
-    threat_intel_agent: "Correlates IOCs (domains, IPs, hashes) against local store and external feeds (VirusTotal, OTX, etc.).",
+    threat_intel_agent: "Correlates IOCs (domains, IPs, hashes) against the local indicator store.",
     user_behavior_agent: "Assesses recipient susceptibility, applies context-aware risk amplification based on target profile.",
   };
 

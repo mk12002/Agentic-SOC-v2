@@ -28,10 +28,11 @@
 | Role | May |
 |---|---|
 | Analyst | investigate, rule on DLP alerts, take cases, add notes, request and approve normal actions, log outages |
-| Lead | everything an analyst may, plus approve high-impact and four-eyes actions, propose / approve weights, catalogue, rule changes, decision-type targets and promotions, decide reportability, export evidence |
+| Lead | everything an analyst may, plus approve high-impact and four-eyes actions, fix the Dome Score baseline (once), propose / approve re-baselines, catalogue, rule changes, decision-type targets and promotions, decide reportability, export evidence |
 | Admin | access management (grants, API keys), connectors, kill switch, AI usage policy |
 | Automation admin | connectors, jobs, propose the autonomy policy, record tool changes |
 | Auditor | read everything in scope, the audit log, evidence exports |
+| CISO | read everything, the audit log and evidence exports; the only role with the executive view; changes nothing (no approval, policy, kill switch or access management) |
 
 * **Data scope:** `dlp`, `incident` or all domains; the Dome Score, Dome Comply and Pilot screens need all domains;
   out-of-scope records answer "not found"; each role acts only inside its own scope.
@@ -54,10 +55,11 @@ outside the platform. The Dome Comply audit pack bundles the controls, assessmen
 
 ## 5.4 Monitoring
 
-`/health` (scheduler state, audit chain), `/health/live` and `/health/ready` for probes, `/metrics` (Prometheus:
-cases, actions, sync age, kill switch, scheduler heartbeat, audit chain, failing jobs, break-glass use), alert rules
+`/health` (scheduler state, audit chain, platform capabilities), `/health/live` and `/health/ready` for probes, `/metrics` (Prometheus:
+cases, actions, sync age, kill switch, scheduler heartbeat, audit chain, failing jobs, break-glass use, broken capabilities, serious cases waiting for an owner), alert rules
 for the Kubernetes package, the hourly self-check, structured JSON logs. Recommended alerts: scheduler stopped, audit
-chain broken, any break-glass use, an action outcome unknown, a job failing for 30 minutes, a tool stale for 6 hours.
+chain broken, any break-glass use, an action outcome unknown, a job failing for 30 minutes, a tool stale for 6 hours,
+a platform capability broken, a serious case without an owner for an hour.
 
 ## 5.5 Human approval controls
 
