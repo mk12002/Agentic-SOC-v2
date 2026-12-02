@@ -228,7 +228,7 @@ const NAV = [
 // figure still drills down from those screens; the analysts' working pages stay out of the menu.
 const CISO_MENU = new Set(['executive', 'ciso', 'dome-score', 'reports']);
 const cisoOnly = () => { const r = (window.ME && window.ME.roles) || []; return r.length > 0 && r.every(x => x === 'ciso'); };
-const inMenu = ([id, , , d, perm]) => (!d || inDomain(d)) && (!perm || can(perm)) && (!cisoOnly() || CISO_MENU.has(id));
+const inMenu = ([id, , , d, perm]) => offered(id) && (!d || inDomain(d)) && (!perm || can(perm)) && (!cisoOnly() || CISO_MENU.has(id));
 const TITLES = {...Object.fromEntries(NAV.flatMap(([, items]) => items.map(([id, label]) => [id, label]))), story: 'Attack story', entity: 'Entity', search: 'Search'};
 
 // the product scope (core/scope.py): screens of modules this deployment does not offer are not shown
@@ -427,9 +427,9 @@ function signInScreen() {
   paintThemeButton();
 }
 async function signIn() {
-  // no per-domain choice: every sign-in sees phishing, incident and vulnerability cases alike
-  const u = $('#si-user').value.trim(), role = $('#si-role').value;
-  const r = await fetch(`/api/v1/dev/token?user=${encodeURIComponent(u)}&roles=${encodeURIComponent(role)}`);
+  // the data scope chosen on the form (this build keeps it: a DLP-only analyst sees the DLP domain only)
+  const u = $('#si-user').value.trim(), role = $('#si-role').value, scope = ($('#si-scope') || {}).value || '';
+  const r = await fetch(`/api/v1/dev/token?user=${encodeURIComponent(u)}&roles=${encodeURIComponent(role)}${scope ? '&domains=' + encodeURIComponent(scope) : ''}`);
   if (!r.ok) { toast('Development sign-in is disabled on this server. Use Entra ID SSO.', true); return; }
   TOKEN = (await r.json()).token;
   try { sessionStorage.setItem('soc_token', TOKEN); } catch (e) { /* ignore */ }

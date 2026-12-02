@@ -321,7 +321,7 @@ session; `verify_features.py` reads the `SOC_LLM_*` lines itself).
 ```bash
 # run
 python -m soc_platform init-db                 # create tables (idempotent)
-python -m soc_platform demo                    # NAM scope: 14 DLP alerts -> 3 DLP cases + 3 cross-tool cases (7 approvals), 3 reportability decisions, coverage 6 of 10, CISO reports; full scope adds 7 phishing + 3 incident cases (43 approvals in all), 6 open vulns
+python -m soc_platform demo                    # NAM scope: 14 DLP alerts -> 3 DLP cases + 3 cross-tool cases (7 approvals), 3 reportability decisions, coverage 6 of 10, CISO reports; full scope adds 7 phishing + 3 incident cases (40 approvals in all), 6 open vulns
 python -m soc_platform reset-demo [--yes]      # server stopped: wipe the demo DB + raw/report files, then init-db + demo
 python -m soc_platform serve                   # API + console + built-in scheduler on 127.0.0.1:8080 (SOC_PORT/SOC_HOST)
 python -m soc_platform scheduler [--once]      # optional separate scheduler service
@@ -736,7 +736,8 @@ of comments: short, explaining *why*. Tests read like specifications (`test_<beh
   decays with time, so a slower run otherwise rounds differently.
 - **New behaviour needs a test**; a bug fix needs a regression test that failed before the fix. Don't hard-code
   demo-specific values in new tests - derive from settings/data or run over `ESTATES`.
-- Current counts (keep docs in sync when they change): NAM build round 40: 1,288 passing on SQLite (19 skipped), 1,307
+- Current counts (keep docs in sync when they change): NAM build round 41 (parity): 1,438 passing on SQLite (20
+  skipped), 1,458 collected, five estates (PostgreSQL not re-run). Round 40: 1,288 passing on SQLite (19 skipped), 1,307
   collected, five estates (PostgreSQL not re-run; round 39: 1,178 on PostgreSQL, 21 skipped, 1,199 collected); 118 of 122 features verified with `--browser` (the 4 others are opt-in: network / LLM). Inherited figures before it: 945 platform tests passing on SQLite and 942 on PostgreSQL (963 collected; skips: 14 opt-in live tests, 3 per-estate repeats of input fuzzing, and database-specific checks - 1 on SQLite, 4 on PostgreSQL), 205
   engine tests, 108/108 features verified with `--browser --engine --live --llm` (round 25); the go-live round's
   offline run: 104/108 (the 4 opt-in live features need `--live --llm`, which calls the real model).
@@ -921,7 +922,7 @@ Not in git: `docs/client_deck_nam/` (NAM's sources), `docs/client_review/word/` 
   is later than every ruling before it, and every ruling after it later still - drift once counted earlier rulings).
 - **A case the incident pipeline did not cluster is not its to reassess**: cross-tool cases live in `incident` but
   `reassess_open` and `/incidents/{id}/investigate` leave them alone (a re-run once added unrelated actions).
-- **`demo` expectations** in the guides (NAM scope: 3 DLP + 3 cross-tool cases, 7 approvals, 3 personal-data assessments; full scope: 7 phishing + 6 incident (3 cross-tool) + 3 DLP cases, 43 approvals, 6 open vulnerabilities, 14 DLP alerts, 6 of 10 devices fully covered; the same with or without the ML engine) are real; if you change fixtures or
+- **`demo` expectations** in the guides (NAM scope: 3 DLP + 3 cross-tool cases, 7 approvals, 3 personal-data assessments; full scope: 7 phishing + 6 incident (3 cross-tool) + 3 DLP cases, 40 approvals, 6 open vulnerabilities, 14 DLP alerts, 6 of 10 devices fully covered; the same with or without the ML engine) are real; if you change fixtures or
   pipelines, re-count and update RUN_GUIDE (§4.1 quotes the demo's output) / PRESENTER_GUIDE (§4).
 - **Browser tour** runs the real scheduler with `SOC_SCHEDULER_START_DELAY=86400`: the heartbeat is live (no
   "Scheduler stopped" banner in screenshots) but no job runs to move figures under the screen-vs-API check. It gives
@@ -1037,6 +1038,11 @@ Not in git: `docs/client_deck_nam/` (NAM's sources), `docs/client_review/word/` 
   inspect`, never by guessing.
 - **The scheduler container has no HTTP server**: it needs the liveness-file health check, not the image's HTTP one
   (Compose had it unhealthy for ever).
+- **A clean merge from the original platform can undo a deliberate difference.** Merging its later work (round 41),
+  its sign-in code arrived without a conflict while this build had kept the data-scope field the other had removed:
+  the field stayed but was no longer sent, and a DLP-only analyst signed in with every domain. Only the NAM browser
+  tour caught it. After any merge from there, run both tours, and check each of this build's decisions (§0.4,
+  §0.4a-c) still holds in the code, not only in the files that conflicted.
 - **Patch files, not heredocs, for multi-line edits** - the Bash tool also mangled quotes in long Python heredocs
   (`unexpected EOF`); the Write tool + a `.py` patch is reliable. The Write tool drops trailing spaces, so a patch
   whose search text ends in a space will not match.

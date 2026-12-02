@@ -274,16 +274,16 @@ async function visit(page, hash, name, full = true) {
   await shot(page, '41-dome-score-preview');
   same('dome score', 'weights after a preview', JSON.stringify((await call(lead, 'GET', '/api/v1/dome-score')).weights), JSON.stringify(dome.weights));
   // the menu retracts to a rail of icons from its own button, stays so after a reload, and expands again
-  await page.click('#nav-toggle'); await page.waitForTimeout(400);
+  await page.click('#side-toggle'); await page.waitForTimeout(400);
   const rail = await page.evaluate(() => ({w: document.querySelector('.sidebar').getBoundingClientRect().width,
     labels: [...document.querySelectorAll('.nav-label')].some(l => l.getBoundingClientRect().width > 0),
-    expanded: document.getElementById('nav-toggle').getAttribute('aria-expanded')}));
+    expanded: document.getElementById('side-toggle').getAttribute('aria-expanded')}));
   if (rail.w > 72 || rail.labels || rail.expanded !== 'false') problems.push(`menu did not collapse: ${JSON.stringify(rail)}`);
   await page.reload(); await settle(page);
-  if (!(await page.$('.shell.nav-collapsed'))) problems.push('the collapsed menu was not remembered after a reload');
+  if (!(await page.$('.shell.collapsed'))) problems.push('the collapsed menu was not remembered after a reload');
   await shot(page, '42-menu-collapsed', false); await axe(page, 'collapsed menu');
-  await page.click('#nav-toggle'); await page.waitForTimeout(400);
-  if (await page.$('.shell.nav-collapsed') || (await page.evaluate(() => document.querySelector('.sidebar').getBoundingClientRect().width)) < 200)
+  await page.click('#side-toggle'); await page.waitForTimeout(400);
+  if (await page.$('.shell.collapsed') || (await page.evaluate(() => document.querySelector('.sidebar').getBoundingClientRect().width)) < 200)
     problems.push('menu did not expand again');
   const asum = await call(lead, 'GET', '/api/v1/actions/summary?status=recommended,pending_approval');
   same('sidebar', 'Approvals badge', (await page.textContent('#nav-approvals')).trim(), asum.total);
@@ -374,7 +374,8 @@ async function visit(page, hash, name, full = true) {
   await page.click('[data-fn="signIn"]'); await page.waitForSelector('.sidebar'); await settle(page);
   if (!/Executive view/.test(await page.textContent('#main h1'))) problems.push('CISO did not land on the executive view');
   const cisoMenu = await page.$$eval('.nav-item', xs => xs.map(x => x.dataset.nav).join(','));
-  if (cisoMenu !== 'executive,dome-score,reports') problems.push(`CISO menu should be the essentials only, got: ${cisoMenu}`);
+  if (cisoMenu !== 'executive,ciso,dome-score,reports')   // this build's Dome Score screen is the CISO view (ciso)
+  problems.push(`CISO menu should be the essentials only, got: ${cisoMenu}`);
   await page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });   // an earlier step's message
   await shot(page, '43-executive');
   const ex = await page.evaluate(async () => {
@@ -431,10 +432,9 @@ async function visit(page, hash, name, full = true) {
     console.log('stored-XSS probe checked');
   }
 
-  // an analyst signs in without choosing a domain and sees phishing, incident and vulnerability cases alike
-  // (domain scoping stays available through Entra app roles and access grants - covered by the API tests)
+  // an analyst signs in with all domains (this build's form keeps the data scope: the NAM tour signs in DLP-only)
   await page.click('.user'); await page.click('[data-fn="signOut"]'); await page.waitForSelector('#si-user');
-  if (await page.$('#si-scope')) problems.push('sign-in form still offers a per-domain data scope');
+  if (!(await page.$('#si-scope'))) problems.push('the sign-in form lost its data scope');
   await page.fill('#si-user', `ann@${EST.org}`); await page.selectOption('#si-role', 'analyst');
   await page.click('[data-fn="signIn"]'); await page.waitForSelector('.sidebar');
   const nav = await page.$$eval('[data-nav]', as => as.map(a => a.dataset.nav));

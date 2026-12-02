@@ -1,12 +1,54 @@
 # Test report - CyberDome for NAM
 
-Date: 2026-11-21 · Environment: Windows 11, Python 3.11.9, CPU only · Branch: `main`
+Date: 2026-12-02 · Environment: Windows 11, Python 3.11.9, CPU only · Branch: `main`
 
 What was tested, on what data, what was found, what was fixed, and what can **not** be claimed yet - newest round
 first. Every figure comes from sample data (the generated estates); none is a measurement of NAM's estate. Accuracy
 of the AI on NAM's data is measured in shadow mode against NAM's analysts' rulings from the first pilot week.
 
-## Round 40 (2026-11-21) - latest results: plug-and-play tools, declared connectors, an asset-manager estate
+## Round 41 (2026-12-02) - latest results: parity with the original CyberDome platform
+
+**Scope.** Everything the original platform gained after this build was taken from it, merged three-way from the
+shared fork point and adapted to the NAM scope (CLAUDE.md §0.4c): the Executive view and a read-only CISO role; *Needs
+immediate attention* (DLP cases included); Dome Score governance over the five-domain posture score (baseline fixed
+once, re-baseline by a second lead, history restated, archive as reported); AI integration chosen in the console (the
+in-house gateway SDK, OpenRouter), model lines with checked upgrades; platform capability probes; the Windows Server
+host package; the Ask CyberDome panel; the restore-safe audit check; `path_part` hardening. The outside
+threat-intelligence connector was removed.
+
+**Results.**
+
+| Run | Result |
+|---|---|
+| Full suite, SQLite, five estates (1,458 collected) | **1,432 passed, 20 skipped, 6 failed** (53 min 14 s); the 6 fixed (below) and re-run: **36 passed** (those tests plus `test_urgent.py` and `test_executive.py`) - 1,438 passing in all |
+| Merge-affected files first (scope, posture weights, CISO, executive, urgent, capabilities, LLM integration and usage, access, reports, connectors, Windows, CLI, onboarding, incident, API, real world, manifests, go-live, vulnerability, handoff estate) | 355 passed, 2 skipped; the Dome Score, baseline, executive, posture-weights and CISO files: 86 passed |
+| `demo` from an empty database, NAM scope | 14 DLP alerts, 3 DLP + 3 cross-tool cases, 7 approvals, 3 reportability decisions, 6 of 10 devices covered, Dome Score 65 - as documented |
+| `demo` from an empty database, full scope | 7 phishing + 6 incident + 3 DLP cases, **40 approvals** (43 before: the three `indicator.block` recommendations that came from outside reputation verdicts are gone with the threat-intel connector - checked against the round-40 commit, the only difference by action type), 6 open vulnerabilities |
+| The new screens on the NAM demo (API) | executive view (NAM tiles, no vulnerability section), urgent strip (the critical "4 tools agree" case first), Dome Score pillars recompute (26.9 + 27.7 + 22.2 - 12 of penalties = 65), the formula's suggestion (5-40, 100) |
+| NAM browser tour (after findings 7 and 9) | 0 problems (24 screenshots; 1440 / 1280 / 1024 / 768 / 390 px, light and dark; every on-screen figure against the API) |
+| Full-scope browser tour (after finding 8) | 0 problems (41 screenshots: the executive view, the Dome Score preview and the folded menu included) |
+| ruff, bandit (medium+), JavaScript syntax, secret scan, banned-name scan (both clients' names) | clean |
+| PostgreSQL | not run this round |
+
+**Found and fixed.**
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Both platforms named a table `posture_snapshots` (the Dome Score's daily row here, the executive figures there): the schema could not be built | the executive view's own `executive_snapshots` |
+| 2 | A weights proposal made before any baseline existed could still be approved after a lead fixed the first baseline, replacing it unreviewed | `check_still_current` compares the baseline version recorded at the proposal (none included) |
+| 3 | With no measured domain the written brief left the posture out and began with the agenda | the brief always states the posture ("not measured yet" when so), citing it |
+| 4 | The executive screen read every section unconditionally: in the NAM scope (no vulnerability or phishing module) it would have failed | sections absent in the scope are not drawn; a data-protection card and the control coverage take their place |
+| 5 | The executive figures count incident **and** DLP cases while the consistency check compared incident cases only | the check compares the open incident + DLP cases its tile opens |
+| 6 | The YARA attachment test failed: the merged requirements install YARA on Windows too, this environment lacked it | `yara-python==4.5.4` installed from the Windows lock (environment, no code change) |
+| 7 | The merged menu filter dropped the product scope: the NAM menu offered the inherited screens (browser tour) | the scope check is part of the menu filter again |
+| 8 | The full-scope tour looked for the other platform's menu button | it drives this build's collapsible menu |
+| 9 | The development sign-in ignored the data scope chosen on its form (the other platform had removed the choice; its sign-in code merged without a conflict while this build kept the form): a DLP-only analyst signed in with every domain and saw the all-domain screens (browser tour) | the scope is sent again; the full-scope tour now checks the form keeps it |
+
+**Not claimed yet.** The in-house gateway's real SDK, Windows Server in NAM's environment and PostgreSQL for the new
+tables are exercised only by tests and stand-ins here; the Dome Score's weights are not yet agreed with NAM's CISO
+(the baseline waits for that).
+
+## Round 40 (2026-11-21): plug-and-play tools, declared connectors, an asset-manager estate
 
 **Scope.** Workflows read capabilities instead of product names (`connectors/capabilities.py`; every connector
 declares what it provides); a plain REST tool can be connected from a definition file (`connectors/declarative.py`);
