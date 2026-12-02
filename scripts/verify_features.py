@@ -500,7 +500,10 @@ def run_pytest(tests: list[str], extra_env: dict[str, str] | None = None) -> dic
     xml = Path(tempfile.mkdtemp()) / "results.xml"
     ids = sorted({T + t for t in tests})
     env = {**os.environ, **(extra_env or {})}
-    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={xml}", *ids],
+    # the test ids go in an argument file: on Windows a command line holding several hundred of them is too long
+    argfile = xml.parent / "tests.txt"
+    argfile.write_text("\n".join(ids), encoding="utf-8")
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={xml}", f"@{argfile}"],
                    cwd=ROOT, env=env, check=False)
     res: dict[str, list[str]] = defaultdict(list)
     root = ET.parse(xml).getroot()  # nosec B314 - our own pytest junit output, local temp file

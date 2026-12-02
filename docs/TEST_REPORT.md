@@ -27,6 +27,7 @@ threat-intelligence connector was removed.
 | The new screens on the NAM demo (API) | executive view (NAM tiles, no vulnerability section), urgent strip (the critical "4 tools agree" case first), Dome Score pillars recompute (26.9 + 27.7 + 22.2 - 12 of penalties = 65), the formula's suggestion (5-40, 100) |
 | NAM browser tour (after findings 7 and 9) | 0 problems (24 screenshots; 1440 / 1280 / 1024 / 768 / 390 px, light and dark; every on-screen figure against the API) |
 | Full-scope browser tour (after finding 8) | 0 problems (41 screenshots: the executive view, the Dome Score preview and the folded menu included) |
+| `verify_features.py --browser` | **125 of 129 features verified** (the 4 others are opt-in: network / LLM); 373 mapped tests run, 0 failed; both tours clean. The generator now passes its test ids through an argument file (the merged feature list made the Windows command line too long) |
 | ruff, bandit (medium+), JavaScript syntax, secret scan, banned-name scan (both clients' names) | clean |
 | PostgreSQL | not run this round |
 
