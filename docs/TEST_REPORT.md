@@ -29,7 +29,8 @@ threat-intelligence connector was removed.
 | Full-scope browser tour (after finding 8) | 0 problems (41 screenshots: the executive view, the Dome Score preview and the folded menu included) |
 | `verify_features.py --browser` | **125 of 129 features verified** (the 4 others are opt-in: network / LLM); 373 mapped tests run, 0 failed; both tours clean. The generator now passes its test ids through an argument file (the merged feature list made the Windows command line too long) |
 | ruff, bandit (medium+), JavaScript syntax, secret scan, banned-name scan (both clients' names) | clean |
-| PostgreSQL | not run this round |
+| PostgreSQL 16 (embedded), the parity-affected files: Dome Score and baseline, executive, urgent, posture weights, CISO, LLM integration and usage, platform capabilities, schema, consistency (every GET route x every role, five estates), high availability, scope | **252 passed, 4 skipped, 0 failed** (41 min 40 s) |
+| The real Windows host install (`SOC_WINDOWS_INSTALL_TEST=1`: hashed install from the Windows lock, folder permissions, `init-db`, `config check`, the launcher, an upgrade in place) | **passed** (13 min 22 s) |
 
 **Found and fixed.**
 
@@ -45,8 +46,9 @@ threat-intelligence connector was removed.
 | 8 | The full-scope tour looked for the other platform's menu button | it drives this build's collapsible menu |
 | 9 | The development sign-in ignored the data scope chosen on its form (the other platform had removed the choice; its sign-in code merged without a conflict while this build kept the form): a DLP-only analyst signed in with every domain and saw the all-domain screens (browser tour) | the scope is sent again; the full-scope tour now checks the form keeps it |
 
-**Not claimed yet.** The in-house gateway's real SDK, Windows Server in NAM's environment and PostgreSQL for the new
-tables are exercised only by tests and stand-ins here; the Dome Score's weights are not yet agreed with NAM's CISO
+**Not claimed yet.** The in-house gateway's real SDK is exercised only through its stand-in
+(`tests/fake_gateway_sdk.py`) - *Test connection* in NAM's environment is its first real run; the Windows package ran
+on Windows 11, not yet on NAM's server image; the rest of the suite was not re-run on PostgreSQL this round; the Dome Score's weights are not yet agreed with NAM's CISO
 (the baseline waits for that).
 
 ## Round 40 (2026-11-21): plug-and-play tools, declared connectors, an asset-manager estate
